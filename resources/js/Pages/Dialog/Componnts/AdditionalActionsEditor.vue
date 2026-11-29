@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, useId, watch } from 'vue';
 import { usePage } from '@inertiajs/vue3';
 import axios from 'axios';
 import { route } from 'ziggy-js';
@@ -14,7 +14,7 @@ import { DialogNodeAdditionalAction } from '@/types/DialogNodeAdditionalAction';
 import { DropdownListType } from '@/Resources/DropdownList.type';
 import { BaseItemResource } from '@/Resources/BaseItem.resource';
 import { DialogCounterResource, dialogCounterScopeLabels } from '@/Resources/DialogCounter.resource';
-import { DialogNodeAdditionalActionsResource } from '@/Resources/DialogNodeAdditionalActions.resource';
+import { DialogNodeAdditionalActionsResource, type DialogRewardBinding } from '@/Resources/DialogNodeAdditionalActions.resource';
 import BaseItemSearchSelect from '@/Components/BaseItemSearchSelect.vue';
 import OutfitBrowserDialog from '@/Pages/BaseItem/Components/OutfitBrowserDialog.vue';
 import QuestRuleSelector from '@/Pages/Dialog/Componnts/QuestRuleSelector.vue';
@@ -41,6 +41,13 @@ const resolvedAddItems = ref<BaseItemResource[]>([]);
 const selectedBlessingItem = ref<BaseItemResource | null>(null);
 const showItemsAmountModal = ref(false);
 const itemAmounts = ref<number[]>([]);
+const itemBindings = ref<DialogRewardBinding[]>([]);
+const rewardBindingId = useId();
+const rewardBindingOptions: { value: DialogRewardBinding; label: string }[] = [
+    { value: 'none', label: 'Nie wiąże' },
+    { value: 'boundToOwner', label: 'Związany z właścicielem' },
+    { value: 'permanentlyBounded', label: 'Związany z właścicielem na stałe' },
+];
 const showOutfitBrowserModal = ref(false);
 const currentOutfitPreviewUrl = ref('');
 const dialogCounters = ref<DialogCounterResource[]>([]);
@@ -63,7 +70,7 @@ const addAdditionalAction = (): void => {
     const action = newAdditionalAction.value;
 
     if (action === DialogNodeAdditionalAction.addItems) {
-        actions.value[action] = { value: [], value2: [] } as any;
+        actions.value[action] = { value: [], value2: [], bindings: [] };
     } else if (action === DialogNodeAdditionalAction.blessing) {
         actions.value[action] = { value: null, scale: false } as any;
     } else if (action === DialogNodeAdditionalAction.setQuestStep) {
@@ -174,6 +181,7 @@ const openItemsAmountModal = (): void => {
     }
 
     itemAmounts.value = action.value.map((_: any, index: number) => action.value2?.[index] ?? 1);
+    itemBindings.value = action.value.map((_: unknown, index: number) => action.bindings?.[index] ?? 'none');
     showItemsAmountModal.value = true;
 };
 
@@ -182,6 +190,7 @@ const saveItemAmounts = (): void => {
 
     if (action) {
         action.value2 = [...itemAmounts.value];
+        action.bindings = [...itemBindings.value];
     }
 
     showItemsAmountModal.value = false;
@@ -212,36 +221,19 @@ watch(
             return;
         }
 
-        const toItemId = (item: number | { id?: number }): number | null => {
-            if (typeof item === 'number') {
-                return item;
-            }
-
-            if (item && typeof item === 'object' && typeof item.id === 'number') {
-                return item.id;
-            }
-
-            return null;
-        };
-
-        const oldIds = Array.isArray(previous) ? previous.map(toItemId).filter((id): id is number => id !== null) : [];
+        const oldIds = previous?.map(toItemId) ?? [];
         const oldValue2 = Array.isArray(action.value2) ? action.value2 : [];
-        const newValue2: number[] = [];
-
-        current.forEach((item, index) => {
+        const oldBindings = Array.isArray(action.bindings) ? action.bindings : undefined;
+        const previousIndexes = current.map(item => {
             const itemId = toItemId(item);
 
-            if (itemId === null) {
-                newValue2[index] = 1;
-
-                return;
-            }
-
-            const previousIndex = oldIds.indexOf(itemId);
-            newValue2[index] = previousIndex !== -1 ? oldValue2[previousIndex] : 1;
+            return itemId === null ? -1 : oldIds.indexOf(itemId);
         });
 
-        action.value2 = newValue2;
+        action.value2 = previousIndexes.map(index => oldValue2[index] ?? 1);
+        if (oldBindings) {
+            action.bindings = previousIndexes.map(index => oldBindings[index] ?? 'none');
+        }
     },
     { deep: true }
 );
@@ -471,7 +463,7 @@ defineExpose({
                     @click="openItemsAmountModal"
                     severity="secondary"
                     icon="pi pi-pencil"
-                    label="Ustaw ilości"
+                    label="Ilości i wiązanie"
                     class="dialog-editor-action-button"
                 />
             </div>
@@ -596,7 +588,7 @@ defineExpose({
         <Dialog
             v-model:visible="showItemsAmountModal"
             modal
-            header="Ilości przedmiotów"
+            header="Ilości i wiązanie przedmiotów"
             :style="{ width: '36rem', maxWidth: '95vw' }"
         >
             <div
@@ -621,6 +613,19 @@ defineExpose({
                         suffix=" szt."
                         class="w-full"
                     />
+                    <fieldset class="mt-3 space-y-1">
+                        <legend class="font-medium">Wiązanie</legend>
+                        <div v-for="choice in rewardBindingOptions" :key="choice.value" class="flex items-center gap-2">
+                            <input
+                                :id="`${rewardBindingId}-${index}-${choice.value}`"
+                                v-model="itemBindings[index]"
+                                :name="`${rewardBindingId}-${index}`"
+                                :value="choice.value"
+                                type="radio"
+                            />
+                            <label :for="`${rewardBindingId}-${index}-${choice.value}`">{{ choice.label }}</label>
+                        </div>
+                    </fieldset>
                 </div>
             </div>
 

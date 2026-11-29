@@ -30,6 +30,7 @@ use App\Models\Shop;
 use App\Models\ShopItem;
 use App\Models\User;
 use App\Rules\DialogCounterReferences;
+use App\Rules\DialogNodeAdditionalActionsValidator;
 use App\Rules\DialogNodeEffectRules;
 use App\Services\BaseItemService;
 use App\Services\BaseNpcService;
@@ -793,9 +794,11 @@ class AiChangeSetService
             $nodeKeys[] = $nodeKey;
 
             $this->validateDialogContent($node['content'] ?? null, "{$prefix}: węzeł [{$nodeKey}]", $errors);
+            $this->validateDialogRewardBinding($node['additional_actions'] ?? null, "{$prefix}: węzeł [{$nodeKey}]", $errors);
             $this->validateDialogEffects($node['action_data']['effects'] ?? null, ($node['type'] ?? 'special') === 'special', "{$prefix}: węzeł [{$nodeKey}]", $errors);
 
             foreach ($node['options'] ?? [] as $optionIndex => $option) {
+                $this->validateDialogRewardBinding($option['additional_actions'] ?? null, "{$prefix}: opcja ".($optionIndex + 1), $errors);
                 $optionKey = $option['key'] ?? null;
                 if (! is_string($optionKey) || preg_match('/^[a-z0-9][a-z0-9_-]{0,63}$/', $optionKey) !== 1) {
                     $errors[] = "{$prefix}: opcja ".($optionIndex + 1)." węzła [{$nodeKey}] musi mieć poprawny key.";
@@ -864,6 +867,7 @@ class AiChangeSetService
             }
 
             $this->validateDialogContent($node['content'] ?? null, "{$prefix}: węzeł ".($nodeIndex + 1), $errors);
+            $this->validateDialogRewardBinding($node['additional_actions'] ?? null, "{$prefix}: węzeł ".($nodeIndex + 1), $errors);
             $nodeType = $node['type'] ?? ($nodeId === null ? 'special' : $dialogNodeTypes->get($nodeId));
             $this->validateDialogEffects($node['action_data']['effects'] ?? null, $nodeType === 'special', "{$prefix}: węzeł ".($nodeIndex + 1), $errors);
 
@@ -875,6 +879,7 @@ class AiChangeSetService
             }
 
             foreach ($node['options'] ?? [] as $optionIndex => $option) {
+                $this->validateDialogRewardBinding($option['additional_actions'] ?? null, "{$prefix}: opcja ".($optionIndex + 1), $errors);
                 $optionId = isset($option['id']) && is_numeric($option['id']) ? (int) $option['id'] : null;
                 $optionKey = $option['key'] ?? null;
 
@@ -945,6 +950,15 @@ class AiChangeSetService
             && ($data['delete_node_ids'] ?? []) === [] && ($data['delete_option_ids'] ?? []) === []
             && ($data['delete_edge_ids'] ?? []) === [] && ! array_key_exists('name', $data)) {
             $errors[] = "{$prefix}: patch dialogu nie zawiera żadnych zmian.";
+        }
+    }
+
+    /** @param array<int, string> $errors */
+    private function validateDialogRewardBinding(mixed $actions, string $prefix, array &$errors): void
+    {
+        $reward = $actions['addItems'] ?? null;
+        if (is_array($reward) && ! DialogNodeAdditionalActionsValidator::hasValidItemBindings($reward)) {
+            $errors[] = $prefix.': '.DialogNodeAdditionalActionsValidator::ITEM_BINDINGS_ERROR;
         }
     }
 

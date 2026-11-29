@@ -581,7 +581,7 @@ class VirtigiaContentServerTest extends TestCase
                             'key' => 'reward',
                             'content' => 'Oto twoja nagroda.',
                             'additional_actions' => [
-                                'addItems' => ['value' => ['@item:quest_token']],
+                                'addItems' => ['value' => ['@item:quest_token'], 'bindings' => ['permanentlyBounded']],
                             ],
                             'options' => [[
                                 'key' => 'finish',
@@ -607,7 +607,26 @@ class VirtigiaContentServerTest extends TestCase
             $this->assertSame(110, BaseItem::query()->findOrFail($sourceItem->id)->attributes['physicalDamage']);
             $this->assertTrue(ShopItem::query()->where(['shop_id' => $shop->id, 'item_id' => $itemId, 'position' => 79])->exists());
             $this->assertTrue(BaseNpcLoot::query()->where(['base_npc_id' => $baseNpc->id, 'base_item_id' => $itemId])->exists());
-            $this->assertSame($itemId, Dialog::query()->findOrFail($dialogId)->nodes()->firstOrFail()->additional_actions['addItems']['value'][0]);
+            $rewardNode = Dialog::query()->findOrFail($dialogId)->nodes()->firstOrFail();
+            $this->assertSame([$itemId], $rewardNode->additional_actions['addItems']['value']);
+            $this->assertSame(['permanentlyBounded'], $rewardNode->additional_actions['addItems']['bindings']);
+
+            $rewardOption = $rewardNode->options()->firstOrFail();
+            $patch = fn (array $bindings): array => [[
+                'type' => 'patch_dialog',
+                'dialog_id' => $dialogId,
+                'data' => ['nodes' => [[
+                    'id' => $rewardNode->id,
+                    'options' => [[
+                        'id' => $rewardOption->id,
+                        'additional_actions' => [
+                            'addItems' => ['value' => [$itemId], 'bindings' => $bindings],
+                        ],
+                    ]],
+                ]]],
+            ]];
+            $this->assertFalse($service->validateOperations($patch(['unknown']))['valid']);
+            $this->assertTrue($service->validateOperations($patch(['boundToOwner']))['valid']);
 
             $itemDetails = app(GameContentSearchService::class)->baseItem('test', $itemId);
             $shopInventory = app(GameContentSearchService::class)->shopInventory('test', $shop->id);

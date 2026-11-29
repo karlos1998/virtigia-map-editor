@@ -42,6 +42,21 @@ class DialogNodeAdditionalActionsValidatorTest extends TestCase
         self::assertNotSame([], $this->validateAction(['value2' => 5]));
     }
 
+    public function test_reward_binding_modes_follow_the_item_list(): void
+    {
+        self::assertTrue(DialogNodeAdditionalActionsValidator::hasValidItemBindings(['value' => [5]]));
+        self::assertTrue(DialogNodeAdditionalActionsValidator::hasValidItemBindings([
+            'value' => [5, 6, 7],
+            'bindings' => ['none', 'boundToOwner', 'permanentlyBounded'],
+        ]));
+        foreach ([[], ['unknown'], ['bindsAfterEquip'], [null], [1 => 'none'], [['none']]] as $bindings) {
+            self::assertFalse(DialogNodeAdditionalActionsValidator::hasValidItemBindings([
+                'value' => [5],
+                'bindings' => $bindings,
+            ]));
+        }
+    }
+
     /**
      * @param  array<string, mixed>  $action
      * @return list<string>

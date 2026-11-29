@@ -654,7 +654,11 @@ class GameContentSearchService
             'additional_actions' => [
                 'timing' => 'The same object may be placed on a special node (runs when that speech is shown) or on an option (runs after the option is clicked).',
                 'actions' => [
-                    'addItems' => ['value' => 'BaseItem ID/@item:key array', 'value2' => 'parallel quantity array'],
+                    'addItems' => [
+                        'value' => 'BaseItem ID/@item:key array',
+                        'value2' => 'parallel quantity array',
+                        'bindings' => 'Optional parallel array, one mode per item: none, boundToOwner, permanentlyBounded. Omission preserves existing BaseItem binding behavior.',
+                    ],
                     'addGold' => ['value' => 'number'],
                     'addHonorPoints' => ['value' => 'number'],
                     'addExp' => ['value' => 'number'],

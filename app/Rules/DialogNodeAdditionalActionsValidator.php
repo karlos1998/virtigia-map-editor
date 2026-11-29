@@ -10,6 +10,27 @@ use Illuminate\Contracts\Validation\ValidationRule;
 
 class DialogNodeAdditionalActionsValidator implements ValidationRule
 {
+    public const ITEM_BINDINGS = ['none', 'boundToOwner', 'permanentlyBounded'];
+
+    public const ITEM_BINDINGS_ERROR = 'Wiązanie nagród musi zawierać jeden tryb (none, boundToOwner lub permanentlyBounded) dla każdego przedmiotu.';
+
+    public static function hasValidItemBindings(array $action): bool
+    {
+        if (! array_key_exists('bindings', $action)) {
+            return true;
+        }
+
+        $bindings = $action['bindings'];
+        $items = $action['value'] ?? null;
+
+        return is_array($bindings)
+            && array_is_list($bindings)
+            && is_array($items)
+            && array_is_list($items)
+            && count($bindings) === count($items)
+            && collect($bindings)->every(fn ($binding): bool => in_array($binding, self::ITEM_BINDINGS, true));
+    }
+
     public function validate(string $attribute, mixed $value, Closure $fail): void
     {
         if (! is_array($value)) {
@@ -33,6 +54,12 @@ class DialogNodeAdditionalActionsValidator implements ValidationRule
             if ($key === DialogNodeAdditionalAction::ADD_ITEMS->value) {
                 if (! is_array($ruleData['value']) || ! collect($ruleData['value'])->every(fn ($itemValue) => is_int($itemValue))) {
                     $fail("Dla rule: {$key}, wartość musi być tablicą liczb całkowitych.");
+
+                    return;
+                }
+
+                if (! self::hasValidItemBindings($ruleData)) {
+                    $fail(self::ITEM_BINDINGS_ERROR);
 
                     return;
                 }
