@@ -37,6 +37,7 @@ class NpcResource extends JsonResource
             'enabled' => $this->resource->enabled,
             'auto_start_dialog' => $this->resource->auto_start_dialog,
             'auto_start_dialog_range' => $this->resource->auto_start_dialog_range,
+            'tags' => $this->whenLoaded('tags', fn () => $this->resource->tags->map(fn ($assignment) => $assignment->tag->value)->values()),
 
             $this->mergeWhen($this->resource->pivot?->x !== null && $this->resource->pivot?->y !== null, fn () => [
                 'location' => [

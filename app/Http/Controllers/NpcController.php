@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\NpcTag;
 use App\Http\Requests\AddNpcToGroupRequest;
 use App\Http\Requests\BulkUpdateNpcsRequest;
 use App\Http\Requests\CreateNpcGroupRequest;
@@ -10,6 +11,7 @@ use App\Http\Requests\StoreNpcLocationRequest;
 use App\Http\Requests\StoreNpcRequest;
 use App\Http\Requests\UpdateNpcLocationRequest;
 use App\Http\Requests\UpdateNpcRequest;
+use App\Http\Requests\UpdateNpcTagsRequest;
 use App\Http\Resources\BaseNpcResource;
 use App\Http\Resources\DialogResource;
 use App\Http\Resources\NpcResource;
@@ -48,8 +50,9 @@ class NpcController extends Controller
     public function show(Npc $npc): \Inertia\Response
     {
         return Inertia::render('Npc/Show', [
+            'availableTags' => NpcTag::toDropdownList(),
             'baseNpc' => BaseNpcResource::make($npc->base),
-            'npc' => NpcResource::make($npc->load(['locations.map', 'dialog'])),
+            'npc' => NpcResource::make($npc->load(['locations.map', 'dialog', 'tags'])),
         ]);
     }
 
@@ -66,6 +69,13 @@ class NpcController extends Controller
     public function update(Npc $npc, UpdateNpcRequest $request): void
     {
         $this->npcService->update($npc, $request->validated());
+    }
+
+    public function updateTags(Npc $npc, UpdateNpcTagsRequest $request): \Illuminate\Http\RedirectResponse
+    {
+        $this->npcService->updateTags($npc, $request->tags());
+
+        return back()->with('success', 'Zapisano tagi NPC.');
     }
 
     public function createAndAssignDialog(Npc $npc): JsonResponse

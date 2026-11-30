@@ -18,6 +18,7 @@ export interface NpcResource {
     group_id: number | null
     in_group: boolean
     enabled: boolean
+    tags?: string[]
     auto_start_dialog: boolean
     auto_start_dialog_range: number
     //...

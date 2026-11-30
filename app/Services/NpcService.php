@@ -201,6 +201,16 @@ class NpcService extends BaseService
         }
     }
 
+    /** @param list<string> $tags */
+    public function updateTags(Npc $npc, array $tags): void
+    {
+        $npc->getConnection()->transaction(function () use ($npc, $tags): void {
+            $npc->newQuery()->whereKey($npc->id)->lockForUpdate()->firstOrFail();
+            $npc->tags()->get()->each->delete();
+            $npc->tags()->createMany(array_map(fn (string $tag): array => ['tag' => $tag], $tags));
+        });
+    }
+
     public function update(Npc $npc, array $validated): void
     {
         $npc->fill($validated);

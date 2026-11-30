@@ -26,6 +26,11 @@ class Npc extends DynamicModel
         'auto_start_dialog_range' => 1,
     ];
 
+    public function tags(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(NpcTagAssignment::class);
+    }
+
     public function base()
     {
         return $this->belongsTo(BaseNpc::class, 'base_npc_id');

@@ -4,7 +4,7 @@ import AppLayout from "@/layout/AppLayout.vue";
 import {BaseNpcResource} from "@/Resources/BaseNpc.resource";
 import {NpcResource, NpcWithDetails} from "@/Resources/Npc.resource";
 import {route} from "ziggy-js";
-import {router} from "@inertiajs/vue3";
+import {router, useForm} from "@inertiajs/vue3";
 import ItemHeader from "@/Components/ItemHeader.vue";
 import DetailsCardList from "@/Components/DetailsCardList.vue";
 import DetailsCardListItem from "@/Components/DetailsCardListItem.vue";
@@ -16,10 +16,13 @@ import NpcLocationMapPreview from "@/Components/NpcLocationMapPreview.vue";
 
 const props = defineProps<{
     baseNpc: BaseNpcResource
+    availableTags: {label: string, value: string}[]
     npc: NpcWithDetails
 }>()
 
 const npcData = ref(props.npc);
+const tagsForm = useForm({tags: [...(props.npc.tags ?? [])]});
+const saveTags = () => tagsForm.patch(route('npcs.tags.update', props.npc.id), {preserveScroll: true});
 
 const updateEnabled = async (enabled: boolean) => {
     try {
@@ -68,6 +71,20 @@ const updateEnabled = async (enabled: boolean) => {
                     </Link>
                 </template>
             </DetailsCardListItem>
+        </DetailsCardList>
+
+        <DetailsCardList title="Tagi usług NPC">
+            <li>
+            <form class="flex flex-col gap-3" :action="route('npcs.tags.update', npcData.id)" method="post" aria-label="Tagi usług NPC" @submit.prevent="saveTags">
+                <input type="hidden" name="_method" value="patch" />
+                <label for="npc-tags">Dostępne usługi</label>
+                <MultiSelect inputId="npc-tags" v-model="tagsForm.tags" name="tags" :options="availableTags" optionLabel="label" optionValue="value" display="chip" placeholder="Bez tagów" :aria-invalid="!!tagsForm.errors.tags" aria-describedby="npc-tags-help npc-tags-errors" />
+                <p id="npc-tags-help">Oznaczenia są widoczne nad NPC tylko w kliencie Modern. Dostępność questów jest ustalana automatycznie.</p>
+                <p id="npc-tags-errors" role="alert">{{ tagsForm.errors.tags }}</p>
+                <Button type="submit" label="Zapisz tagi" :loading="tagsForm.processing" />
+                <p role="status">{{ tagsForm.recentlySuccessful ? 'Zapisano tagi NPC.' : '' }}</p>
+            </form>
+            </li>
         </DetailsCardList>
 
         <NpcAdvanceCard :npc="npcData" :baseNpc="baseNpc"/>
