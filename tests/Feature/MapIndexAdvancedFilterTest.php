@@ -38,6 +38,7 @@ class MapIndexAdvancedFilterTest extends TestCase
 
         Schema::connection('retro')->disableForeignKeyConstraints();
         Schema::connection('retro')->dropIfExists('respawn_points');
+        Schema::connection('retro')->dropIfExists('world_minimap_nodes');
         Schema::connection('retro')->dropIfExists('maps');
 
         Schema::connection('retro')->create('maps', function (Blueprint $table): void {
@@ -58,6 +59,10 @@ class MapIndexAdvancedFilterTest extends TestCase
             $table->timestamps();
         });
 
+        Schema::connection('retro')->create('world_minimap_nodes', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('map_id')->unique();
+        });
         Schema::connection('retro')->create('respawn_points', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('map_id')->nullable();

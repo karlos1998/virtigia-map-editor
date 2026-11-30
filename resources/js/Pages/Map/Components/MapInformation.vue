@@ -7,11 +7,13 @@ import { MapResource } from '@/Resources/Map.resource';
 import ReplaceMapImageModal from '@/Pages/Map/Modals/ReplaceMapImageModal.vue';
 import InputSwitch from 'primevue/inputswitch';
 import MapCitySettings from './MapCitySettings.vue';
+import MapParentSettings from './MapParentSettings.vue';
 
 const props = defineProps<{
     map: MapResource;
     modernBattlegroundOptions: { file: string; src: string }[];
     pvpTypeList: { value: number; label: string }[];
+    parentMapOptions: {id: number; label: string}[];
     mapGroupList: { value: string; label: string }[];
     respawnPoints: { id: number; map_id: number; map_name: string; x: number; y: number }[];
 }>();
@@ -293,6 +295,7 @@ const updateMapGroupingLocked = () => {
             <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div>
                     <MapCitySettings :map="map" class="mb-4" />
+                    <MapParentSettings :map="map" :options="parentMapOptions" />
                     <h3 class="font-semibold mb-2">Grafika mapy</h3>
                     <Button label="Podmień grafikę" icon="pi pi-image" @click="showReplaceImageModal = true" class="w-full" />
                 </div>

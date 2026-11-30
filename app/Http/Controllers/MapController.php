@@ -16,6 +16,7 @@ use App\Http\Requests\UpdateMapColsRequest;
 use App\Http\Requests\UpdateMapGroupRequest;
 use App\Http\Requests\UpdateMapImageRequest;
 use App\Http\Requests\UpdateMapNameRequest;
+use App\Http\Requests\UpdateMapParentRequest;
 use App\Http\Requests\UpdateMapPvpRequest;
 use App\Http\Requests\UpdateMapRespawnPointRequest;
 use App\Http\Requests\UpdateMapWaterRequest;
@@ -31,6 +32,7 @@ use App\Models\Map;
 use App\Models\RespawnPoint;
 use App\Models\WorldMinimapNode;
 use App\Services\MapCityService;
+use App\Services\MapParentService;
 use App\Services\MapService;
 use App\Services\NpcService;
 use App\Services\WorldMinimapService;
@@ -45,6 +47,13 @@ class MapController extends Controller
         private NpcService $npcService,
         private WorldMinimapService $worldMinimapService,
     ) {}
+
+    public function updateParent(Map $map, UpdateMapParentRequest $request, MapParentService $service): \Illuminate\Http\RedirectResponse
+    {
+        $service->update($map, $request->filled('parent_map_id') ? $request->integer('parent_map_id') : null);
+
+        return back()->with('success', 'Zaktualizowano mapę nadrzędną.');
+    }
 
     public function relatedCityMaps(Map $map, MapCityService $service): JsonResponse
     {
@@ -95,6 +104,7 @@ class MapController extends Controller
             'maps' => $this->mapService->getAll($filters),
             'filters' => $filters,
             'mapGroupList' => MapGroup::toDropdownList(),
+            'parentMapOptions' => fn () => app(MapParentService::class)->options(),
         ]);
     }
 
@@ -156,7 +166,7 @@ class MapController extends Controller
     {
         // Eager load all necessary relationships to reduce database queries
         $map->load([
-            'respawnPoint', 'npcs.base', 'doors.requiredBaseItem', 'doors.targetMap',
+            'parentMap', 'respawnPoint', 'npcs.base', 'doors.requiredBaseItem', 'doors.targetMap',
             'renewableMapItems.baseItem',
         ]);
 
@@ -172,6 +182,7 @@ class MapController extends Controller
             'renewableItems' => RenewableMapItemResource::collection($map->renewableMapItems),
             'pvpTypeList' => PvpType::toDropdownList(),
             'mapGroupList' => MapGroup::toDropdownList(),
+            'parentMapOptions' => fn () => app(MapParentService::class)->options(),
             'respawnPoints' => RespawnPointResource::collection($respawnPoints),
             'doorsLeadingToMap' => $map->doorsLeadingToMap,
             'dialogNodesTeleportingToMap' => $dialogNodesTeleportingToMap,

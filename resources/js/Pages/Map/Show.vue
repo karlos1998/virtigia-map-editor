@@ -28,6 +28,7 @@ const props = defineProps<{
     npcs: NpcWithLocationResource[];
     doors: DoorResource[];
     pvpTypeList: { value: number; label: string }[];
+    parentMapOptions: {id: number; label: string}[];
     mapGroupList: { value: string; label: string }[];
     respawnPoints: { id: number; map_id: number; map_name: string; x: number; y: number }[];
     doorsLeadingToMap: DoorResource[];
@@ -396,6 +397,7 @@ const handleTrackerPositionChanged = (position: { x: number, y: number }) => {
             :map="map"
             :pvp-type-list="pvpTypeList"
             :map-group-list="mapGroupList"
+            :parent-map-options="parentMapOptions"
             :modern-battleground-options="modernBattlegroundOptions"
             :respawn-points="respawnPoints"
         />

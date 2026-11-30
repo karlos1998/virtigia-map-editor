@@ -24,6 +24,8 @@ export type MapWeatherSettings = Partial<Record<MapParticleWeatherName, MapParti
 export interface MapResource {
     weather_settings?: MapWeatherSettings | null;
     id: number
+    parent_map_id?: number | null
+    parent_map?: {id: number; name: string} | null
     name: string
     path: string
     src: string

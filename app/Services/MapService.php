@@ -54,13 +54,13 @@ final class MapService extends BaseService
     }
 
     /**
-     * @param  array{missing_battleground?: bool, is_city?: bool|null, map_group?: string|null}  $filters
+     * @param  array{missing_battleground?: bool, is_city?: bool|null, map_group?: string|null, parent_map_id?: int|null}  $filters
      *
      * @throws \Exception
      */
     public function getAll(array $filters = []): \Illuminate\Http\Resources\Json\AnonymousResourceCollection
     {
-        $mapsQuery = $this->mapModel->newQuery();
+        $mapsQuery = $this->mapModel->newQuery()->with(['parentMap:id,name', 'respawnPoint']);
 
         $this->applyFilters($mapsQuery, $filters);
 
@@ -92,10 +92,18 @@ final class MapService extends BaseService
     }
 
     /**
-     * @param  array{missing_battleground?: bool, is_city?: bool|null, map_group?: string|null}  $filters
+     * @param  array{missing_battleground?: bool, is_city?: bool|null, map_group?: string|null, parent_map_id?: int|null}  $filters
      */
     private function applyFilters(Builder $query, array $filters): void
     {
+        if (isset($filters['parent_map_id'])) {
+            if ($filters['parent_map_id'] === -1) {
+                $query->whereNull('parent_map_id');
+            } else {
+                $query->where('parent_map_id', $filters['parent_map_id']);
+            }
+        }
+
         if (isset($filters['map_group'])) {
             $query->where('map_group', $filters['map_group']);
         }

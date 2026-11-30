@@ -40,6 +40,7 @@ Schedule::job(new ResetAggressiveNpcsJob)->hourly();
 Schedule::job(new CheckBaseItemsBatchJob)->hourly();
 Schedule::job(new CheckBaseNpcsBatchJob)->hourly();
 foreach (app(WorldTemplateConnectionResolver::class)->visibleSlugs() as $world) {
+    Schedule::job(new \App\Jobs\AssignMissingMapParentsForWorld($world))->hourly();
     Schedule::job(new FillMissingTeleportMapNamesForWorldJob($world))->hourly();
     Schedule::job(new RefreshBaseItemUsageViewBatchJob($world))->hourly();
     Schedule::job(new RefreshBaseItemDuplicateViewJob($world))->everyThirtyMinutes();

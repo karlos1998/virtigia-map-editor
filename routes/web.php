@@ -165,6 +165,7 @@ Route::middleware(['auth'])->group(function () {
                     Route::patch('world-info/base-npcs/guaranteed-loot', [\App\Http\Controllers\WorldInfoController::class, 'applyBulkGuaranteedLoot'])->name('world-info.base-npcs.guaranteed-loot.apply');
                     Route::patch('maps/bulk/city', [MapController::class, 'bulkUpdateCity'])->name('maps.bulk.city');
                     Route::get('maps/{map}/city-related', [MapController::class, 'relatedCityMaps'])->name('maps.city.related');
+                    Route::patch('maps/{map}/parent', [MapController::class, 'updateParent'])->name('maps.update.parent');
                     Route::patch('maps/{map}/city', [MapController::class, 'updateCity'])->name('maps.update.city');
                     Route::patch('maps/{map}/cols', [MapController::class, 'updateCol'])->name('maps.update.col');
                     Route::patch('maps/{map}/clear-collisions', [MapController::class, 'clearCollisions'])->name('maps.clear.collisions');

@@ -21,23 +21,29 @@ type Data = {
 type MapFilters = {
     is_city: boolean | null
     missing_battleground: boolean
+    parent_map_id: number | null
     map_group: string | null
 }
 
 const props = withDefaults(defineProps<{
     maps: AdvanceTableResponse<MapResource>
     filters?: MapFilters
+    parentMapOptions?: {id: number; label: string}[]
     mapGroupList?: { value: string; label: string }[]
 }>(), {
     filters: () => ({
         missing_battleground: false,
         is_city: null,
         map_group: null,
+        parent_map_id: null,
     }),
     mapGroupList: () => [],
+    parentMapOptions: () => [],
 });
 
 const searchDraft = ref(props.maps.tableData.globalFilter ?? '');
+const parentMapFilter = ref<number | null>(props.filters.parent_map_id ?? null);
+const parentMapFilterOptions = computed(() => [{id: null, label: 'Wszystkie mapy nadrzędne'}, {id: -1, label: 'Bez mapy nadrzędnej'}, ...props.parentMapOptions]);
 const cityFilter = ref(props.filters.is_city ?? null);
 const cityOptions = [
     { label: 'Wszystkie mapy', value: null },
@@ -64,8 +70,8 @@ const saveBulk = () => bulkForm.patch(route('maps.bulk.city'), {
     onSuccess: () => { bulkVisible.value = false; selectedMaps.value = []; },
 });
 const showMissingBattlegrounds = ref(props.filters.missing_battleground);
-const isAdvancedFiltersCollapsed = ref(!showMissingBattlegrounds.value && cityFilter.value === null && mapGroupFilter.value === null);
-const hasActiveAdvancedFilters = computed(() => showMissingBattlegrounds.value || cityFilter.value !== null || mapGroupFilter.value !== null);
+const isAdvancedFiltersCollapsed = ref(!showMissingBattlegrounds.value && cityFilter.value === null && mapGroupFilter.value === null && parentMapFilter.value === null);
+const hasActiveAdvancedFilters = computed(() => showMissingBattlegrounds.value || cityFilter.value !== null || mapGroupFilter.value !== null || parentMapFilter.value !== null);
 
 const reloadMaps = (advancedFilters: MapFilters, search: string) => {
     const filters: Record<string, string> = {};
@@ -80,6 +86,10 @@ const reloadMaps = (advancedFilters: MapFilters, search: string) => {
 
     if (advancedFilters.map_group !== null) {
         filters.map_group = advancedFilters.map_group;
+    }
+
+    if (advancedFilters.parent_map_id !== null && advancedFilters.parent_map_id !== undefined) {
+        filters.parent_map_id = String(advancedFilters.parent_map_id);
     }
 
     const { tableData, meta } = props.maps;
@@ -110,12 +120,14 @@ const reloadWithAdvancedFilters = () => reloadMaps({
     missing_battleground: showMissingBattlegrounds.value,
     is_city: cityFilter.value,
     map_group: mapGroupFilter.value,
+    parent_map_id: parentMapFilter.value,
 }, props.maps.tableData.globalFilter ?? '');
 
 const clearAdvancedFilters = () => {
     showMissingBattlegrounds.value = false;
     cityFilter.value = null;
     mapGroupFilter.value = null;
+    parentMapFilter.value = null;
     reloadWithAdvancedFilters();
 }
 </script>
@@ -143,6 +155,10 @@ const clearAdvancedFilters = () => {
                         <Tag v-if="hasActiveAdvancedFilters" value="aktywne" severity="success" />
                     </div>
 
+                    <label for="parent-map-filter" class="flex flex-col gap-2">
+                        <span class="font-medium">Mapa nadrzędna</span>
+                        <Select input-id="parent-map-filter" v-model="parentMapFilter" :options="parentMapFilterOptions" option-label="label" option-value="id" filter />
+                    </label>
                     <label
                         for="missing-battleground-filter"
                         class="flex cursor-pointer items-center gap-3 rounded border border-surface-200 px-3 py-2 text-sm transition-colors hover:border-primary dark:border-surface-700"
@@ -247,6 +263,12 @@ const clearAdvancedFilters = () => {
                 </Column>
 
                 <AdvanceColumn field="name" header="Name" />
+                <Column header="Mapa nadrzędna">
+                    <template #body="{ data }: Data">
+                        <Link v-if="data.parent_map" :href="route('maps.show', data.parent_map.id)">{{ data.parent_map.name }} [{{ data.parent_map.id }}]</Link>
+                        <span v-else>—</span>
+                    </template>
+                </Column>
 
                 <AdvanceColumn field="activity" header="Rozmiar" >
                     <template #body="{ data }: Data">

@@ -43,6 +43,10 @@ class MapCityTest extends TestCase
             $table->integer('y');
             $table->timestamps();
         });
+        Schema::create('world_minimap_nodes', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('map_id')->unique();
+        });
         Schema::create('respawn_points', function (Blueprint $table): void {
             $table->id();
             $table->foreignId('map_id')->nullable();

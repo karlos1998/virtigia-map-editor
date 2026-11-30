@@ -28,6 +28,7 @@ class MapIndexRequest extends FormRequest
             'missing_battleground' => ['nullable', 'boolean'],
             'is_city' => ['nullable', 'boolean'],
             'map_group' => ['nullable', new Enum(MapGroup::class)],
+            'parent_map_id' => ['nullable', 'integer', 'min:-1'],
         ];
     }
 
@@ -41,13 +42,14 @@ class MapIndexRequest extends FormRequest
     }
 
     /**
-     * @return array{missing_battleground: bool, is_city: bool|null, map_group: string|null}
+     * @return array{missing_battleground: bool, is_city: bool|null, map_group: string|null, parent_map_id: int|null}
      */
     public function filters(): array
     {
         return [
             'missing_battleground' => $this->boolean('missing_battleground'),
             'is_city' => $this->filled('is_city') ? $this->boolean('is_city') : null,
+            'parent_map_id' => $this->filled('parent_map_id') ? $this->integer('parent_map_id') : null,
             'map_group' => $this->filled('map_group') ? (string) $this->input('map_group') : null,
         ];
     }

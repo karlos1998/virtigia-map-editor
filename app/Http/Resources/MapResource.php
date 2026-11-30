@@ -22,6 +22,8 @@ class MapResource extends JsonResource
     {
         return [
             ...parent::toArray($request),
+            'parent_map_id' => $this->resource->parent_map_id,
+            'parent_map' => $this->whenLoaded('parentMap', fn () => ['id' => $this->resource->parentMap->id, 'name' => $this->resource->parentMap->name]),
             'is_city' => (bool) $this->resource->is_city,
             'path' => $this->resource->src,
             'src' => AssetUrl::map($this->resource->src),

@@ -4,12 +4,14 @@ namespace App\Models;
 
 use App\Enums\MapGroup;
 use App\Enums\PvpType;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Map extends DynamicModel
 {
     protected $fillable = [
         'is_city',
+        'parent_map_id',
         'name',
         'src',
         'x',
@@ -31,6 +33,7 @@ class Map extends DynamicModel
 
     protected $casts = [
         'is_city' => 'boolean',
+        'parent_map_id' => 'integer',
         'weather_settings' => 'array',
         'pvp' => PvpType::class,
         'is_teleport_locked' => 'boolean',
@@ -38,6 +41,11 @@ class Map extends DynamicModel
         'is_internal' => 'boolean',
         'map_group' => MapGroup::class,
     ];
+
+    public function parentMap(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'parent_map_id');
+    }
 
     public function npcs()
     {
