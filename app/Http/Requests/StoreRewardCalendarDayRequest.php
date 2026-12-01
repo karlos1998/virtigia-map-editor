@@ -36,7 +36,7 @@ class StoreRewardCalendarDayRequest extends CurrentWorldRequest
             "$prefix.rewardBinding" => ['nullable', Rule::in(['none', 'boundToOwner', 'permanentlyBounded', 'bindsAfterEquip'])],
             "$prefix.minRewards" => ['nullable', 'integer', 'min:0', 'max:999'],
             "$prefix.maxRewards" => ['nullable', 'integer', 'min:0', 'max:999'],
-            "$prefix.items" => ['present_with:'.$prefix, 'array'],
+            "$prefix.items" => ["present_unless:$prefix,null", 'array'],
             "$prefix.items.*.baseItemId" => ['required', 'integer', 'min:1'],
             "$prefix.items.*.chancePercent" => ['required', 'numeric', 'between:0,100'],
             "$prefix.items.*.minQuantity" => ['required', 'integer', 'between:1,999'],

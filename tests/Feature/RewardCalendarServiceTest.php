@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\RewardCalendarDayType;
 use App\Http\Requests\StoreRewardCalendarDayRequest;
 use App\Http\Requests\StoreRewardCalendarRequest;
+use App\Http\Requests\UpdateRewardCalendarDayRequest;
 use App\Models\RewardCalendar;
 use App\Models\RewardCalendarDay;
 use App\Services\RewardCalendarService;
@@ -118,6 +119,39 @@ class RewardCalendarServiceTest extends TestCase
             ],
         ], $rules);
         $this->assertTrue($duplicateThreshold->fails());
+
+        $missingTierItems = Validator::make([
+            'month' => 12,
+            'day' => 24,
+            'type' => 'special',
+            'tiers' => [['minOpenedDays' => 4, 'rewards' => ['mode' => 'random']]],
+        ], $rules);
+        $this->assertArrayHasKey('tiers.0.rewards.items', $missingTierItems->errors()->toArray());
+    }
+
+    public function test_update_special_day_accepts_null_top_level_rewards(): void
+    {
+        $payload = [
+            'month' => 12,
+            'day' => 24,
+            'type' => 'special',
+            'rewards' => null,
+            'tiers' => [[
+                'minOpenedDays' => 4,
+                'rewards' => [
+                    'mode' => 'random',
+                    'rewardBinding' => 'boundToOwner',
+                    'minRewards' => 1,
+                    'maxRewards' => 1,
+                    'items' => [['baseItemId' => 7, 'chancePercent' => 100, 'minQuantity' => 1, 'maxQuantity' => 1]],
+                ],
+            ]],
+        ];
+
+        $validator = Validator::make($payload, (new UpdateRewardCalendarDayRequest)->rules());
+
+        $this->assertFalse($validator->fails(), json_encode($validator->errors()->toArray()));
+        $this->assertEquals($payload, $validator->validated());
     }
 
     private function adventCalendar(?int $year): RewardCalendar
