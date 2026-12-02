@@ -18,6 +18,7 @@ use App\Mcp\Tools\Virtigia\InspectMapTool;
 use App\Mcp\Tools\Virtigia\InspectMapTransitionsTool;
 use App\Mcp\Tools\Virtigia\InspectRetroNpcTool;
 use App\Mcp\Tools\Virtigia\ListChangeSetsTool;
+use App\Mcp\Tools\Virtigia\ListOutfitDirectoriesTool;
 use App\Mcp\Tools\Virtigia\ProfileTool;
 use App\Mcp\Tools\Virtigia\RevertChangeSetTool;
 use App\Mcp\Tools\Virtigia\SearchGameContentTool;
@@ -32,22 +33,31 @@ use App\Models\DynamicModel;
 use App\Models\Hotel;
 use App\Models\HotelRoom;
 use App\Models\Map as GameMap;
+use App\Models\Npc;
 use App\Models\Quest;
 use App\Models\QuestStepAutoProgress;
 use App\Models\QuestStepAutoProgressMob;
 use App\Models\Shop;
 use App\Models\ShopItem;
+use App\Models\User;
+use App\Models\WorldTemplate;
 use App\Services\Mcp\AiChangeSetService;
 use App\Services\Mcp\GameContentSearchService;
 use App\Services\Mcp\McpWorldService;
 use App\Services\Mcp\RetroEngineAnalysisService;
+use App\Services\OutfitAssetService;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
+use Laravel\Mcp\Request;
 use Laravel\Mcp\Server\Methods\ListTools;
 use Laravel\Mcp\Server\Transport\FakeTransporter;
 use Laravel\Mcp\Server\Transport\JsonRpcRequest;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Spatie\Activitylog\Models\Activity;
 use Tests\TestCase;
 
 class VirtigiaContentServerTest extends TestCase
@@ -485,6 +495,124 @@ class VirtigiaContentServerTest extends TestCase
             BaseNpc::query()->whereIn('name', ['Mnich testowy MCP', 'Przywódca testowy MCP'])->delete();
             DynamicModel::clearGlobalConnection();
         }
+    }
+
+    public function test_mcp_clones_an_item_with_an_uploaded_outfit_and_preserves_its_icon(): void
+    {
+        $disk = Storage::fake('s3');
+        $disk->makeDirectory('img/outfits/retro');
+        WorldTemplate::query()->where('slug', 'test')->update(['connection_name' => config('database.default')]);
+        app(McpWorldService::class)->use('test');
+        Schema::create('base_items', function (Blueprint $table): void {
+            $table->id();
+            $table->timestamps();
+            $table->softDeletes();
+            $table->string('name');
+            $table->string('src');
+            $table->text('stats');
+            $table->integer('cl');
+            $table->integer('pr');
+            $table->boolean('edited_manually');
+            $table->json('attributes');
+            $table->string('rarity');
+            $table->string('category');
+            $table->integer('price');
+            $table->string('currency');
+        });
+        foreach ([Quest::class, Dialog::class, Npc::class, ShopItem::class, BaseNpcLoot::class, Door::class, GameMap::class, BaseNpc::class] as $model) {
+            Schema::create((new $model)->getTable(), fn (Blueprint $table) => $table->id());
+        }
+
+        $source = BaseItem::query()->create([
+            'name' => 'Szablon stroju MCP',
+            'src' => 'items/test/source.png',
+            'stats' => '',
+            'cl' => 0,
+            'pr' => 0,
+            'edited_manually' => true,
+            'attributes' => ['teleportTo' => [1, 2, 3], 'quantity' => 10, 'maxQuantity' => 20, 'cooldownTime' => [7]],
+            'rarity' => 'common',
+            'category' => 'consumable',
+            'price' => 100,
+            'currency' => 'gold',
+        ]);
+
+        try {
+            $this->actingAs($user = User::factory()->create());
+            $service = app(AiChangeSetService::class);
+            $outfit = [
+                'image_data_uri' => $this->imageDataUri(128, 192),
+                'filename' => 'Lis.png',
+                'directory' => 'retro',
+                'new_directory' => 'stroje',
+            ];
+            $operation = [
+                'type' => 'clone_base_item',
+                'key' => 'fox',
+                'source_base_item_id' => $source->id,
+                'data' => ['name' => 'Strój lisa MCP', 'outfit' => $outfit],
+            ];
+
+            $directories = app(ListOutfitDirectoriesTool::class)->handle(new Request)->getStructuredContent();
+            $this->assertSame(['retro'], $directories['directories']);
+            $response = app(DraftChangeSetTool::class)->handle(new Request([
+                'world' => 'test',
+                'title' => 'Strój MCP',
+                'operations' => [$operation],
+            ]))->getStructuredContent();
+            $this->assertTrue($response['ok'], json_encode($response));
+            $draft = $response['change_set'];
+            $this->assertSame([], $disk->allFiles());
+            $this->assertFalse($disk->directoryExists('img/outfits/retro/stroje'));
+            $preview = $draft['operations'][0]['data']['outfit'];
+            $this->assertSame(2, $preview['cooldown_minutes']);
+            $this->assertNull($preview['uses']);
+            $this->assertStringStartsWith('[image data omitted;', $preview['image_data_uri']);
+
+            $response = app(ApplyChangeSetTool::class)->handle(new Request([
+                'change_set_id' => $draft['id'],
+                'expected_revision' => $draft['revision'],
+            ]))->getStructuredContent();
+            $this->assertTrue($response['ok'], json_encode($response));
+            $clone = BaseItem::query()->findOrFail($response['change_set']['result']['created']['base_items'][0]);
+            $src = $clone->attributes['useOutfit']['src'];
+            $this->assertSame($source->src, $clone->src);
+            $this->assertSame(['useOutfit' => ['src' => $src, 'time' => 0], 'cooldownTime' => [2]], $clone->attributes);
+            $this->assertStringStartsWith('retro/stroje/', $src);
+            $disk->assertExists('img/outfits/'.$src);
+            $this->assertSame(10, $source->fresh()->attributes['quantity']);
+
+            $activities = Activity::query()->inLog('outfits')->orderBy('id')->get();
+            $this->assertSame(['outfit-directory-created', 'outfit-uploaded'], $activities->pluck('event')->all());
+            $this->assertSame('img/outfits/'.$src, $activities[1]->getExtraProperty('path'));
+            $this->assertSame('mcp', $activities[1]->getExtraProperty('source'));
+            $this->assertSame('test', $activities[1]->world);
+            $this->assertEquals($user->id, $activities[1]->causer_id);
+
+            $operation['data']['outfit'] += ['duration_minutes' => 15, 'cooldown_minutes' => 0, 'uses' => 3];
+            $draft = $service->draft($user, 'test', 'Strój z limitem', null, [$operation]);
+            $applied = $service->apply($user, $draft->id, $draft->revision);
+            $limited = BaseItem::query()->findOrFail($applied->result['created']['base_items'][0]);
+            $this->assertSame(3, $limited->attributes['quantity']);
+            $this->assertSame(15, $limited->attributes['useOutfit']['time']);
+            $this->assertArrayNotHasKey('cooldownTime', $limited->attributes);
+            $this->assertSame(1, Activity::query()->inLog('outfits')->where('event', 'outfit-directory-created')->count());
+
+        } finally {
+            DynamicModel::clearGlobalConnection();
+        }
+    }
+
+    public function test_mcp_outfit_decoding_enforces_the_five_megabyte_limit(): void
+    {
+        $service = app(OutfitAssetService::class);
+        $image = base64_decode(explode(',', $this->imageDataUri(128, 192), 2)[1]);
+        $limit = 5 * 1024 * 1024;
+        $dataUri = fn (int $size): string => 'data:image/png;base64,'.base64_encode(str_pad($image, $size, "\0"));
+
+        $this->assertSame($limit, strlen($service->decode($dataUri($limit))));
+        $this->expectException(ValidationException::class);
+        $service->decode($dataUri($limit + 1));
     }
 
     public function test_item_commit_can_create_assign_and_revert_everything(): void
@@ -956,6 +1084,7 @@ class VirtigiaContentServerTest extends TestCase
             'draft' => [DraftChangeSetTool::class, 'draft_change_set'],
             'apply' => [ApplyChangeSetTool::class, 'apply_change_set'],
             'list' => [ListChangeSetsTool::class, 'list_change_sets'],
+            'outfit directories' => [ListOutfitDirectoriesTool::class, 'list_outfit_directories'],
             'revert' => [RevertChangeSetTool::class, 'revert_change_set'],
         ];
     }

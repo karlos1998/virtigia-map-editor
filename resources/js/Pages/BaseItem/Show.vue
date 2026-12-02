@@ -185,10 +185,17 @@ const isReverseAttributesDialogVisible = ref(false);
             </Panel>
         </div>
 
-        <div class="card" v-if="baseItem.stats">
+        <div class="card" v-if="baseItem.stats || baseItem.outfit_url">
 
             <div class="mb-4"><b>Oryginalne statystyki przedmiotu z margonem:</b></div>
-            <div v-html="itemTip({ ...baseItem, stat: baseItem.stats })" />
+            <div
+                v-if="baseItem.outfit_url"
+                role="img"
+                aria-label="Pierwsza klatka stroju"
+                class="mb-2 h-12 w-8 bg-no-repeat [background-size:400%_400%] [image-rendering:pixelated]"
+                :style="{ backgroundImage: `url(${baseItem.outfit_url})` }"
+            />
+            <div v-if="baseItem.stats" v-html="itemTip({ ...baseItem, stat: baseItem.stats })" />
 
             <div class="mt-4">Grafika: {{ `${baseItem.src}` }}</div>
         </div>

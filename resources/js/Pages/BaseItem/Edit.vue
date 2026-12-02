@@ -148,6 +148,11 @@ const handleScaleResultChanged = (result: any) => {
     scaleResult.value = result;
 };
 
+const outfitPreview = ref<{ src: string; url: string }>();
+const updateOutfitPreview = (outfit: { src: string; url: string }) => {
+    outfitPreview.value = outfit;
+};
+
 // Computed property for tooltip - merge original attributes with scaled attributes
 const tooltipAttributes = computed(() => {
     const baseAttributes = { ...form.attributes };
@@ -160,6 +165,8 @@ const tooltipAttributes = computed(() => {
             openShop: baseAttributes.openShop,
             combatSelfHeal: baseAttributes.combatSelfHeal,
             useEmotion: baseAttributes.useEmotion,
+            useOutfit: baseAttributes.useOutfit,
+            cooldownTime: baseAttributes.cooldownTime,
         };
     }
 
@@ -175,6 +182,9 @@ const tooltipItem = computed(() => {
     return {
         ...item,
         attributes,
+        outfit_url: outfitPreview.value && outfitPreview.value.src === attributes.useOutfit?.src
+            ? outfitPreview.value.url
+            : attributes.useOutfit?.src === item.attributes?.useOutfit?.src ? item.outfit_url : null,
         stack_value: quantity === savedQuantity || item.currency === 'dragonTear'
             ? item.stack_value
             : item.price * quantity,
@@ -347,6 +357,8 @@ const save = async () => {
         // Preserve outfit-related attributes if they exist in form.attributes
         if (form.attributes.useOutfit) {
             specialAttributes.useOutfit = form.attributes.useOutfit;
+            specialAttributes.cooldownTime = form.attributes.cooldownTime;
+            specialAttributes.quantity = form.attributes.quantity;
         }
         if (form.attributes.description) {
             specialAttributes.description = form.attributes.description;
@@ -642,7 +654,7 @@ const clearCurrency = () => {
                     <TeleportToEditor v-model:attributes="form.attributes" />
                 </TabPanel>
                 <TabPanel v-if="!isPet" value="2">
-                    <OutfitEditor v-model:attributes="form.attributes" />
+                    <OutfitEditor v-model:attributes="form.attributes" :outfit-url="baseItem.outfit_url" @preview="updateOutfitPreview" />
                 </TabPanel>
                 <TabPanel v-if="isPet" value="4">
                     <PetEditor v-model:attributes="form.attributes" :base-item="baseItem" />

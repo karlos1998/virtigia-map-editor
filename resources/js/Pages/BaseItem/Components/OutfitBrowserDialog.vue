@@ -36,29 +36,18 @@ const isVisible = computed({
     set: (value: boolean) => emit('update:visible', value)
 });
 
-// Load tree nodes from API
 const loadTreeNodes = async (path: string) => {
-    try {
-        console.log('Loading tree nodes for path:', 'img/outfits/' + path);
-        const { data } = await axios.get<AssetItem[]>(route('assets.outfits.search', {
-            path: 'img/outfits/' + path
-        }));
+    const { data } = await axios.get<AssetItem[]>(route('assets.outfits.search'), {
+        params: { path: path ? `img/outfits/${path}` : 'img/outfits' },
+    });
 
-        console.log('Received data:', data);
-
-        return data.map((item) => {
-            return {
-                key: item.path,
-                label: item.path,
-                url: item.url,
-                leaf: item.type === 'file',
-                loading: false
-            };
-        });
-    } catch (error) {
-        console.error('Error loading tree nodes:', error);
-        throw error;
-    }
+    return data.map(item => ({
+        key: item.path,
+        label: item.path,
+        url: item.url,
+        leaf: item.type === 'file',
+        loading: false,
+    }));
 };
 
 // Initialize tree - load outfits root directory
@@ -66,9 +55,7 @@ const initTree = async () => {
     try {
         isLoadingTree.value = true;
         treeError.value = '';
-        console.log('Initializing outfits tree');
         const nodes = await loadTreeNodes('');
-        console.log('Tree nodes loaded:', nodes);
         treeNodes.value = nodes;
     } catch (error: any) {
         console.error('Failed to initialize tree:', error);
@@ -89,7 +76,6 @@ const onNodeExpand = (node: any) => {
     setTimeout(async () => {
         try {
             const pathPart = node.key.split('img/outfits/')[1];
-            console.log('Expanding node with path:', pathPart);
             const items = await loadTreeNodes(pathPart || '');
             node.children = [];
             items.forEach((item: any) => {
@@ -105,16 +91,13 @@ const onNodeExpand = (node: any) => {
 
 // Handle dialog show
 const onShow = () => {
-    if (!treeNodes.value) {
-        initTree();
-    }
+    void initTree();
 };
 
 // Select outfit from tree
 const selectOutfit = (filePath: string) => {
     // Extract just the filename from the full path
     const relativePath = filePath.split('img/outfits/')[1];
-    console.log('Selected outfit:', relativePath);
     emit('select', relativePath || '');
     emit('update:visible', false);
 };
@@ -285,8 +268,10 @@ const selectOutfit = (filePath: string) => {
 
 .outfit-img {
     flex-shrink: 0;
-    width: 128px;
-    height: 128px;
+    max-width: 128px;
+    max-height: 192px;
+    width: auto;
+    height: auto;
     object-fit: contain;
     border-radius: 0.375rem;
     background: #f3f4f6;

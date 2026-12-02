@@ -14,3 +14,9 @@
 .vue-flow__handle {
     @apply w-3 h-6 rounded-sm border-black/30;
 }
+
+.rockTip[data-type='item'] .outfit-image {
+    background-size: 400% 400%;
+    background-repeat: no-repeat;
+    image-rendering: pixelated;
+}

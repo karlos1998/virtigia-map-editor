@@ -6,6 +6,12 @@ Przed klonowaniem lub edycją wywołaj `get_base_item`. Odpowiedź zawiera pełn
 
 Nowy item od zera wymaga `image_data_uri` zawierającego PNG lub GIF dokładnie 32×32 px. Klon domyślnie zachowuje grafikę źródła; podaj `image_data_uri` tylko przy jej zmianie. Obraz z załącznika wolno zakodować do data URI wyłącznie w celu przekazania do MCP.
 
+## Klon ze strojem z załącznika
+
+- Ustal przedmiot źródłowy i jego ID. `clone_base_item` zachowuje ikonę źródła, a arkusz gracza przekazujesz w `data.outfit.image_data_uri` razem z `filename`.
+- Arkusz PNG lub GIF ma 4 × 4 klatki, oba wymiary podzielne przez 4 i maksymalnie 5 MB po zdekodowaniu. `list_outfit_directories` zwraca ścieżki względne do `img/outfits`. `directory` domyślnie wskazuje katalog główny. `new_directory` to opcjonalna nazwa podkatalogu tworzonego przy zatwierdzeniu.
+- `duration_minutes` domyślnie wynosi 0 (strój zakładany na stałe), `cooldown_minutes` domyślnie wynosi 2, a brak `uses` oznacza nieograniczoną liczbę użyć. W szkicu pokaż te ustawienia oraz katalog. Plik trafia do katalogu po `apply_change_set`.
+
 ## Edycja atrybutów
 
 - `attributes` zastępuje cały obiekt i nadaje się tylko do świadomej pełnej przebudowy.

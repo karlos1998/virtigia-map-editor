@@ -35,6 +35,7 @@ For BaseItem work, read [base-items.md](references/base-items.md).
 4. Before assigning to a shop, call `get_shop_inventory`. Select an explicit free position from `0` to `79`; there are 8 columns and 10 rows, and `position = row × 8 + column`.
 5. Add shop and BaseNPC loot assignments in the same draft when requested. Reference a newly created item in dialogue rules/actions with `@item:<key>`.
 6. Include the item, image, attribute diff, shop slot and loot/reward assignments in the approval summary.
+7. For an item that equips an attached outfit, ask which existing item should supply its icon if unspecified. Use `clone_base_item` and `data.outfit` for the supplied 4 × 4 PNG/GIF sprite sheet (up to 5 MB). Use `list_outfit_directories` to resolve a requested folder, or use the root. Show the destination, duration, cooldown (2 minutes by default) and uses (unlimited by default) before applying.
 
 ## Retro combat and loot analysis
 

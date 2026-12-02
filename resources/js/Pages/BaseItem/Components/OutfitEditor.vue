@@ -4,15 +4,24 @@ import InputNumber from 'primevue/inputnumber';
 import InputText from 'primevue/inputtext';
 import Button from 'primevue/button';
 import OutfitBrowserDialog from './OutfitBrowserDialog.vue';
+import OutfitUploadDialog from './OutfitUploadDialog.vue';
 import axios from 'axios';
 import { route } from 'ziggy-js';
 
 // Props to receive and update attributes object directly
 const props = defineProps<{
-    attributes: any; // The attributes object
+    attributes: any;
+    outfitUrl?: string | null;
 }>();
 
-const emit = defineEmits(['update:attributes']);
+const emit = defineEmits<{
+    'update:attributes': [attributes: any];
+    preview: [outfit: { src: string; url: string }];
+}>();
+
+const uploadDialog = ref<InstanceType<typeof OutfitUploadDialog>>();
+const uploadStatus = ref('');
+const selectedUpload = ref<{ src: string; url: string }>();
 
 // Local state for outfit fields
 const useOutfitTime = ref<number>(0);
@@ -110,22 +119,66 @@ const removeOutfit = () => {
     cooldownTime.value = null;
 };
 
-// Preview the outfit image
+const savedOutfitSrc = props.attributes?.useOutfit?.src;
 const previewImageSrc = ref('');
+const previewError = ref(false);
 
-watch(useOutfitSrc, async (value) => {
-    if (! value || value.trim() === '') {
-        previewImageSrc.value = '';
+watch(useOutfitSrc, async (value, _previous, onCleanup) => {
+    const src = value.trim();
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    previewImageSrc.value = '';
+    previewError.value = false;
 
+    if (!src) {
         return;
     }
 
-    const { data } = await axios.get<{ url: string }>(route('assets.sign-url', {
-        path: `img/outfits/${value.trim()}`,
-    }));
+    const knownUrl = selectedUpload.value?.src === src
+        ? selectedUpload.value.url
+        : src === savedOutfitSrc ? props.outfitUrl : null;
 
-    previewImageSrc.value = data.url;
+    if (knownUrl) {
+        previewImageSrc.value = knownUrl;
+        emit('preview', { src, url: knownUrl });
+        return;
+    }
+
+    try {
+        const { data } = await axios.get<{ url: string }>(route('assets.sign-url', {
+            path: `img/outfits/${src}`,
+        }), { signal: controller.signal });
+
+        if (!controller.signal.aborted) {
+            previewImageSrc.value = data.url;
+            emit('preview', { src, url: data.url });
+        }
+    } catch {
+        if (!controller.signal.aborted) {
+            previewError.value = true;
+        }
+    }
 }, { immediate: true });
+
+function selectUploadedOutfit(outfit: { src: string; url: string }) {
+    selectedUpload.value = outfit;
+    if (!useOutfitSrc.value && cooldownTime.value === null) {
+        cooldownTime.value = 2;
+    }
+    useOutfitSrc.value = outfit.src;
+    uploadStatus.value = 'Strój został przesłany i wybrany.';
+}
+
+function setUses(value: number | null) {
+    const attributes = { ...props.attributes };
+    if (value === null) {
+        delete attributes.quantity;
+        delete attributes.maxQuantity;
+    } else {
+        attributes.quantity = value;
+    }
+    emit('update:attributes', attributes);
+}
 
 // Open browser dialog
 const openBrowser = () => {
@@ -183,34 +236,39 @@ const handleOutfitSelected = (relativePath: string) => {
             <!-- Outfit source (image filename) -->
             <div class="field">
                 <label for="outfitSrc" class="block font-semibold mb-2">
-                    Źródło Grafiki (Plik GIF) <span class="text-red-500 dark:text-red-300">*</span>
+                    Grafika stroju <span class="text-red-500 dark:text-red-300">*</span>
                 </label>
-                <div class="flex gap-2">
+                <div class="flex flex-wrap gap-2">
                     <InputText
+                        id="outfitSrc"
                         v-model="useOutfitSrc"
                         placeholder="np. grzyb.gif"
                         class="flex-1"
                     />
                     <Button
+                        type="button"
                         label="Przeglądaj"
                         icon="pi pi-folder-open"
                         @click="openBrowser"
                         severity="secondary"
                     />
+                    <Button type="button" label="Prześlij strój" icon="pi pi-upload" @click="uploadDialog?.open()" />
                 </div>
-                <small class="text-muted-color">Nazwa pliku graficznego stroju (np. grzyb.gif)</small>
+                <p v-if="uploadStatus" role="status" class="mt-2 text-sm text-green-700 dark:text-green-300">{{ uploadStatus }}</p>
             </div>
 
             <!-- Preview image -->
-            <div v-if="previewImageSrc" class="field">
+            <div v-if="previewImageSrc && !previewError" class="field">
                 <label class="block font-semibold mb-2">Podgląd:</label>
                 <img
                     :src="previewImageSrc"
                     alt="Podgląd stroju"
-                    class="h-32 w-32 object-fill border border-surface rounded"
-                    @error="(e: Event) => ((e.target as HTMLImageElement).style.display = 'none')"
+                    class="h-auto w-auto max-h-80 max-w-full self-start rounded border border-surface object-contain [image-rendering:pixelated]"
+                    @error="previewError = true"
                 />
             </div>
+
+            <p v-if="previewError" role="status" class="text-sm text-muted-color">Nie można wyświetlić grafiki stroju.</p>
 
             <!-- Outfit time (duration) -->
             <div class="field">
@@ -243,6 +301,21 @@ const handleOutfitSelected = (relativePath: string) => {
                 />
                 <small class="text-muted-color">Czas w minutach przed ponownym użyciem stroju</small>
             </div>
+
+            <div class="field">
+                <label for="outfitUses" class="mb-2 block font-semibold">Liczba użyć</label>
+                <InputNumber
+                    input-id="outfitUses"
+                    :model-value="attributes?.quantity ?? null"
+                    :min="1"
+                    :max="2147483647"
+                    :use-grouping="false"
+                    placeholder="Bez limitu"
+                    class="w-full"
+                    @update:model-value="setUses"
+                />
+                <small class="text-muted-color">Puste pole oznacza nieograniczoną liczbę użyć.</small>
+            </div>
         </div>
 
         <!-- Validation message -->
@@ -263,6 +336,7 @@ const handleOutfitSelected = (relativePath: string) => {
         </div>
 
         <!-- Browser Dialog Component -->
+        <OutfitUploadDialog ref="uploadDialog" @uploaded="selectUploadedOutfit" />
         <OutfitBrowserDialog
             v-model:visible="showBrowserDialog"
             @select="handleOutfitSelected"

@@ -38,6 +38,7 @@ class BaseItemResource extends JsonResource
             'destroy_on_level_gap' => $this->whenPivotLoaded('base_npc_loots', fn () => (bool) $this->resource->pivot->destroy_on_level_gap),
 
             'src' => AssetUrl::item($this->resource->src),
+            'outfit_url' => $this->outfitUrl(),
             $this->mergeWhen($this->resource->pivot?->position !== null, fn () => [
                 'position' => $this->resource->pivot->position,
             ]),
@@ -67,5 +68,12 @@ class BaseItemResource extends JsonResource
                 ];
             }),
         ];
+    }
+
+    private function outfitUrl(): ?string
+    {
+        $src = data_get($this->resource->attributes, 'useOutfit.src');
+
+        return is_string($src) ? AssetUrl::outfit($src) : null;
     }
 }

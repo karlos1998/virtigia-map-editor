@@ -31,6 +31,7 @@ export interface BaseItemResource {
     id: number
     name: string
 
+    outfit_url?: string | null;
     src: string
 
     attributes: Record<string, any>

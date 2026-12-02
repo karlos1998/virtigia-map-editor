@@ -11,7 +11,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 
-#[Description('Validate and save a previewable Virtigia content change set. This never changes game-world data. Supports map creation and collisions, BaseNPC creation from supplied graphics, directed transitions, quests, dialogs, placed NPCs, BaseItems, shops and loot.')]
+#[Description('Validate and save a previewable Virtigia content change set. This never changes game-world data. Supports map creation and collisions, BaseNPC creation from supplied graphics, directed transitions, quests, dialogs, placed NPCs, BaseItems including clones with new outfit uploads, shops and loot.')]
 class DraftChangeSetTool extends VirtigiaTool
 {
     protected string $name = 'draft_change_set';
@@ -148,6 +148,16 @@ class DraftChangeSetTool extends VirtigiaTool
                         'manual_attribute_points' => $schema->object()->nullable(),
                         'reverse_attributes' => $schema->object()->nullable(),
                         'image_data_uri' => $schema->string(),
+                        'outfit' => $schema->object([
+                            'image_data_uri' => $schema->string()->description('Attached PNG/GIF outfit sprite sheet (4×4 frames, dimensions divisible by 4, up to 5 MB), as a Base64 data URI.')->required(),
+                            'filename' => $schema->string()->description('Original outfit filename.')->required(),
+                            'directory' => $schema->string()->description('Existing parent folder relative to img/outfits. Omit for the root.'),
+                            'new_directory' => $schema->string()->description('Optional child folder name. The folder is created on apply if missing.'),
+                            'duration_minutes' => $schema->integer()->min(0)->description('How long the outfit lasts. Default 0, permanent.'),
+                            'cooldown_minutes' => $schema->integer()->min(0)->description('Delay before the item can be used again. Default 2. Use 0 for no delay.'),
+                            'uses' => $schema->integer()->min(1)->nullable()->description('Consumable charges. Omit or set null for unlimited uses.'),
+                        ])->withoutAdditionalProperties()->description('Only for clone_base_item. This uploads the player outfit on apply and keeps the source item icon. Omit the separate item image_data_uri.'),
+
                         'collision' => $schema->string()->description('Full row-major collision bit string; exact length width_tiles × height_tiles.'),
                         'blocked_tiles' => $schema->array()->items($schema->object([
                             'x' => $schema->integer()->min(0)->required(),

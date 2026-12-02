@@ -350,6 +350,9 @@ Route::middleware(['auth'])->group(function () {
 
                     Route::get('assets/base-npcs/search', [AssetController::class, 'searchNpcs'])->name('assets.base-npcs.search');
                     Route::get('assets/outfits/search', [AssetController::class, 'searchOutfits'])->name('assets.outfits.search');
+                    Route::get('assets/outfits/directories', [AssetController::class, 'outfitDirectories'])->name('assets.outfits.directories.index');
+                    Route::post('assets/outfits/directories', [AssetController::class, 'createOutfitDirectory'])->name('assets.outfits.directories.store');
+                    Route::post('assets/outfits/uploads', [AssetController::class, 'uploadOutfit'])->name('assets.outfits.upload');
                     Route::get('assets/sign-url', [AssetController::class, 'signUrl'])->name('assets.sign-url');
 
                     Route::post('doors', [DoorController::class, 'store'])->name('doors.store');

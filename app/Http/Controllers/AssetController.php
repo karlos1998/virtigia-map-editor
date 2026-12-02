@@ -3,8 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Facades\AssetUrl;
+use App\Http\Requests\SaveOutfitAssetRequest;
 use App\Models\BaseNpc;
+use App\Rules\AssetPath;
 use App\Services\AssetService;
+use App\Services\OutfitAssetService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class AssetController extends Controller
@@ -58,8 +62,9 @@ class AssetController extends Controller
     public function searchOutfits(Request $request)
     {
         $validatedData = $request->validate([
-            'path' => ['required', 'string', function ($attribute, $value, $fail) {
-                if (! str_starts_with($value, 'img/outfits')) {
+            'path' => ['required', 'string', new AssetPath, function ($attribute, $value, $fail) {
+                $root = config('assets.dirs.outfits');
+                if ($value !== $root && ! str_starts_with($value, $root.'/')) {
                     $fail('The path must start with "img/outfits".');
                 }
             }],
@@ -71,6 +76,25 @@ class AssetController extends Controller
             ...$item,
             'url' => $item['type'] === 'file' ? AssetUrl::fromPath($item['path']) : null,
         ]));
+    }
+
+    public function outfitDirectories(SaveOutfitAssetRequest $request, OutfitAssetService $outfits): JsonResponse
+    {
+        return response()->json(['directories' => $outfits->directories($request->directory())]);
+    }
+
+    public function createOutfitDirectory(SaveOutfitAssetRequest $request, OutfitAssetService $outfits): JsonResponse
+    {
+        $directory = $outfits->createDirectory($request->user(), $request->directory(), $request->directoryName(), 'editor');
+
+        return response()->json(['directory' => $directory], 201);
+    }
+
+    public function uploadOutfit(SaveOutfitAssetRequest $request, OutfitAssetService $outfits): JsonResponse
+    {
+        $src = $outfits->upload($request->user(), $request->directory(), $request->outfitFile(), 'editor');
+
+        return response()->json(['src' => $src, 'url' => AssetUrl::outfit($src)], 201);
     }
 
     public function signUrl(Request $request)

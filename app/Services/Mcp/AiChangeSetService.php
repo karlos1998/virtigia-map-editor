@@ -29,6 +29,7 @@ use App\Models\QuestStepAutoProgressMob;
 use App\Models\Shop;
 use App\Models\ShopItem;
 use App\Models\User;
+use App\Rules\AssetPath;
 use App\Rules\DialogCounterReferences;
 use App\Rules\DialogNodeAdditionalActionsValidator;
 use App\Rules\DialogNodeEffectRules;
@@ -36,6 +37,7 @@ use App\Services\BaseItemService;
 use App\Services\BaseNpcService;
 use App\Services\DialogLayoutService;
 use App\Services\MapService;
+use App\Services\OutfitAssetService;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -73,6 +75,7 @@ class AiChangeSetService
         private readonly BaseItemService $baseItemService,
         private readonly MapService $mapService,
         private readonly BaseNpcService $baseNpcService,
+        private readonly OutfitAssetService $outfits,
     ) {}
 
     /** @param array<int, array<string, mixed>> $operations */
@@ -84,6 +87,13 @@ class AiChangeSetService
         if (! $validation['valid']) {
             throw ValidationException::withMessages(['operations' => $validation['errors']]);
         }
+
+        foreach ($operations as &$operation) {
+            if (isset($operation['data']['outfit'])) {
+                $operation['data']['outfit'] += ['directory' => '', 'duration_minutes' => 0, 'cooldown_minutes' => 2, 'uses' => null];
+            }
+        }
+        unset($operation);
 
         return AiChangeSet::query()->create([
             'user_id' => $user->id,
@@ -120,17 +130,33 @@ class AiChangeSetService
             throw ValidationException::withMessages(['operations' => $validation['errors']]);
         }
 
-        $changeSet->update([
-            'status' => 'applying',
-            'validation' => $validation,
-            'revision' => $changeSet->revision + 1,
-        ]);
+        $claimed = AiChangeSet::query()->whereKey($changeSetId)
+            ->where('status', AiChangeSet::STATUS_DRAFT)
+            ->where('revision', $expectedRevision)
+            ->update([
+                'status' => 'applying',
+                'validation' => json_encode($validation, JSON_THROW_ON_ERROR),
+                'revision' => $expectedRevision + 1,
+            ]);
+
+        if ($claimed !== 1) {
+            throw ValidationException::withMessages(['change_set' => 'Szkic zmian jest już stosowany lub jego wersja uległa zmianie.']);
+        }
+
+        $changeSet->refresh();
+        $uploadedOutfits = [];
 
         try {
             [$result, $beforeSnapshot, $afterSnapshot] = DB::connection($this->connectionName())->transaction(
-                fn (): array => $this->executeOperations($operations, $changeSet->world),
+                function () use ($operations, $changeSet, $user, &$uploadedOutfits): array {
+                    return $this->executeOperations($operations, $changeSet->world, $user, $uploadedOutfits);
+                },
             );
         } catch (Throwable $throwable) {
+            foreach ($uploadedOutfits as $src) {
+                $this->outfits->discard($src);
+            }
+
             $changeSet->update([
                 'status' => AiChangeSet::STATUS_DRAFT,
                 'revision' => $changeSet->revision + 1,
@@ -1246,6 +1272,7 @@ class AiChangeSetService
             'manual_attribute_points',
             'reverse_attributes',
             'image_data_uri',
+            'outfit',
         ];
 
         if ($type === 'clone_base_item' && ! BaseItem::query()->whereKey($operation['source_base_item_id'] ?? null)->exists()) {
@@ -1311,6 +1338,14 @@ class AiChangeSetService
             $errors[] = "{$prefix}: data.remove_attributes musi być listą nazw atrybutów.";
         }
 
+        if (array_key_exists('outfit', $data)) {
+            if ($type !== 'clone_base_item' || array_key_exists('image_data_uri', $data)) {
+                $errors[] = "{$prefix}: strój z załącznika wymaga clone_base_item z ikoną przedmiotu źródłowego.";
+            } else {
+                $this->validateItemOutfit($data['outfit'], $prefix, $errors);
+            }
+        }
+
         if (array_key_exists('image_data_uri', $data)) {
             $this->validateItemImage($data['image_data_uri'], $prefix, $errors);
         }
@@ -1325,6 +1360,30 @@ class AiChangeSetService
     }
 
     /** @param array<int, string> $errors */
+    private function validateItemOutfit(mixed $outfit, string $prefix, array &$errors): void
+    {
+        $validator = Validator::make(['outfit' => $outfit], [
+            'outfit' => ['required', 'array:image_data_uri,filename,directory,new_directory,duration_minutes,cooldown_minutes,uses'],
+            'outfit.image_data_uri' => ['required', 'string'],
+            'outfit.filename' => ['required', 'string', new AssetPath(singleSegment: true)],
+            'outfit.directory' => ['nullable', 'string'],
+            'outfit.new_directory' => ['nullable', 'string', new AssetPath(singleSegment: true), 'not_regex:/[?#]/'],
+            'outfit.duration_minutes' => ['sometimes', 'integer', 'between:0,2147483647'],
+            'outfit.cooldown_minutes' => ['sometimes', 'integer', 'between:0,2147483647'],
+            'outfit.uses' => ['nullable', 'integer', 'between:1,2147483647'],
+        ]);
+
+        try {
+            $validator->validate();
+            $this->outfits->decode($outfit['image_data_uri']);
+            $this->outfits->validateDestination($outfit['directory'] ?? '', $outfit['new_directory'] ?? null);
+        } catch (ValidationException $exception) {
+            foreach ($exception->validator->errors()->all() as $error) {
+                $errors[] = "{$prefix}: {$error}";
+            }
+        }
+    }
+
     private function validateItemImage(mixed $image, string $prefix, array &$errors): void
     {
         if (! is_string($image) || strlen($image) > 200_000
@@ -1674,7 +1733,7 @@ class AiChangeSetService
      * @param  array<int, array<string, mixed>>  $operations
      * @return array{0: array<string, mixed>, 1: array<string, mixed>, 2: array<string, mixed>}
      */
-    private function executeOperations(array $operations, string $world): array
+    private function executeOperations(array $operations, string $world, User $user, array &$uploadedOutfits): array
     {
         $result = [
             'created' => [
@@ -1782,6 +1841,18 @@ class AiChangeSetService
                 $baseItem = $sourceBaseItem->replicate();
                 $baseItem->forceFill(['stats' => '', 'edited_manually' => true])->save();
                 $this->applyBaseItemData($baseItem, $data);
+                if (isset($data['outfit'])) {
+                    $outfit = $data['outfit'];
+                    $directory = $outfit['directory'] ?? '';
+                    if (! empty($outfit['new_directory'])) {
+                        $directory = $this->outfits->createDirectory($user, $directory, $outfit['new_directory'], 'mcp', $world);
+                    }
+
+                    $src = $this->outfits->uploadDataUri($user, $directory, $outfit['image_data_uri'], $outfit['filename'], $world);
+                    $uploadedOutfits[] = $src;
+                    $this->assignClonedItemOutfit($baseItem, $outfit, $src);
+                    $result['outfits'][] = ['base_item_id' => $baseItem->id, 'src' => $src];
+                }
             } else {
                 $baseItem = BaseItem::query()->findOrFail($operation['item_id']);
                 $before['base_items'][(string) $baseItem->id] ??= $this->snapshotBaseItem($baseItem);
@@ -2676,6 +2747,28 @@ class AiChangeSetService
     }
 
     /** @param array<string, mixed> $data */
+    private function assignClonedItemOutfit(BaseItem $baseItem, array $outfit, string $src): void
+    {
+        $attributes = Arr::except($baseItem->attributes ?? [], [
+            'quantity', 'maxQuantity', 'cooldownTime',
+            'combatSelfHeal', 'combatFlee', 'openDeposit', 'openClanDeposit', 'openMail', 'openShop', 'openAuction',
+            'findDetailedHeroNpc', 'findHeroNpc', 'stamina', 'restoreHealthPoints', 'healRemaining',
+            'healthRestorationPercent', 'teleportTo',
+        ]);
+        $attributes['useOutfit'] = ['src' => $src, 'time' => (int) ($outfit['duration_minutes'] ?? 0)];
+
+        $cooldown = (int) ($outfit['cooldown_minutes'] ?? 2);
+        if ($cooldown > 0) {
+            $attributes['cooldownTime'] = [$cooldown];
+        }
+
+        if (isset($outfit['uses'])) {
+            $attributes['quantity'] = (int) $outfit['uses'];
+        }
+
+        $baseItem->forceFill(['category' => BaseItemCategory::CONSUMABLE, 'attributes' => $attributes])->save();
+    }
+
     private function applyBaseItemData(BaseItem $baseItem, array $data): void
     {
         $fields = Arr::only($data, [

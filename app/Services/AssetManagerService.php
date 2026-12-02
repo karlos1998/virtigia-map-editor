@@ -103,21 +103,27 @@ class AssetManagerService
         $this->requireDirectory(dirname($path) === '.' ? '' : dirname($path));
     }
 
-    public function createDirectory(string $parent, string $name): void
+    public function createDirectory(string $parent, string $name, bool $allowExisting = false): bool
     {
-        $this->write(function () use ($parent, $name): void {
+        return $this->write(function () use ($parent, $name, $allowExisting): bool {
             $this->requireDirectory($parent);
             $path = ltrim($parent.'/'.$name, '/');
             Validator::make(['path' => $path], ['path' => new AssetPath])->validate();
+            if ($allowExisting && $this->disk()->directoryExists($path)) {
+                return false;
+            }
+
             $this->ensureAvailable($path);
             $this->check($this->disk()->makeDirectory($path));
+
+            return true;
         });
     }
 
-    public function upload(string $parent, UploadedFile $file): void
+    public function upload(string $parent, UploadedFile $file, ?string $name = null): void
     {
-        $this->write(function () use ($parent, $file): void {
-            $name = $file->getClientOriginalName();
+        $this->write(function () use ($parent, $file, $name): void {
+            $name ??= $file->getClientOriginalName();
             Validator::make(['file' => $name], ['file' => new AssetPath(singleSegment: true)])->validate();
             $this->requireDirectory($parent);
             $path = ltrim($parent.'/'.$name, '/');
@@ -236,10 +242,10 @@ class AssetManagerService
         }
     }
 
-    private function write(Closure $callback, int $seconds = 3600): void
+    private function write(Closure $callback, int $seconds = 3600): mixed
     {
         try {
-            Cache::lock('asset-manager:write', $seconds)->block(5, $callback);
+            return Cache::lock('asset-manager:write', $seconds)->block(5, $callback);
         } catch (LockTimeoutException) {
             throw ValidationException::withMessages(['path' => 'Trwa inna operacja zapisu. Poczekaj na jej zakończenie i spróbuj ponownie.']);
         }
