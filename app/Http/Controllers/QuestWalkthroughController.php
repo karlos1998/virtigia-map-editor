@@ -78,15 +78,17 @@ class QuestWalkthroughController extends Controller
             }
         }
 
-        foreach ($walkthrough['references']['items'] ?? [] as $itemId => $item) {
+        $items = (array) ($walkthrough['references']['items'] ?? []);
+        foreach ($items as $itemId => $item) {
             $item['src'] = AssetUrl::item($item['src'] ?? null);
             foreach ($item['sources'] ?? [] as $sourceIndex => $source) {
                 if (isset($source['npc']['src'])) {
                     $item['sources'][$sourceIndex]['npc']['src'] = AssetUrl::npc($source['npc']['src']);
                 }
             }
-            $walkthrough['references']['items'][$itemId] = $item;
+            $items[$itemId] = $item;
         }
+        $walkthrough['references']['items'] = (object) $items;
 
         return $walkthrough;
     }

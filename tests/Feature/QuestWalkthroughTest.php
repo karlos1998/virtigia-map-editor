@@ -72,6 +72,20 @@ class QuestWalkthroughTest extends TestCase
 
     public function test_page_shows_the_stored_walkthrough_and_can_regenerate_it(): void
     {
+        DB::table('base_items')->insert([
+            'id' => 17,
+            'name' => 'Nagroda karczmarza',
+            'src' => 'reward.gif',
+        ]);
+        DB::table('dialog_nodes')->where('id', 4)->update([
+            'additional_actions' => json_encode([
+                'setQuestStep' => ['value' => 10],
+                'addItems' => ['value' => [17], 'value2' => [1]],
+            ]),
+        ]);
+        $isRewardUrl = fn (string $src): bool => filter_var($src, FILTER_VALIDATE_URL) !== false
+            && str_ends_with(parse_url($src, PHP_URL_PATH), '/reward.gif');
+
         $this->get(route('quests.walkthrough', 1))
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
@@ -79,7 +93,8 @@ class QuestWalkthroughTest extends TestCase
                 ->where('quest.id', 1)
                 ->where('meta.available', true)
                 ->where('meta.live_preview', true)
-                ->where('walkthrough.status', 'complete'));
+                ->where('walkthrough.status', 'complete')
+                ->where('walkthrough.references.items.17.src', $isRewardUrl));
 
         $this->assertSame(0, DB::table('quest_walkthroughs')->count());
 
@@ -90,6 +105,7 @@ class QuestWalkthroughTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->where('meta.live_preview', false)
                 ->where('walkthrough.summary.required_level', 20)
+                ->where('walkthrough.references.items.17.src', $isRewardUrl)
                 ->has('walkthrough.sections', 1));
     }
 
