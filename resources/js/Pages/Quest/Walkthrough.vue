@@ -224,16 +224,21 @@ const referencedItems = computed(() => Object.values(items.value));
 
                 <div class="mt-4 rounded-lg bg-green-50 p-4 dark:bg-green-950/30">
                     <div class="mb-2 text-sm font-semibold text-green-800 dark:text-green-300">Nagrody łącznie</div>
-                    <div class="flex flex-wrap gap-x-6 gap-y-2 text-sm">
-                        <span v-if="summary.rewards.exp"><strong>{{ fmt(summary.rewards.exp) }}</strong> doświadczenia</span>
-                        <span v-if="summary.rewards.exp_percent"><strong>{{ summary.rewards.exp_percent }}%</strong> poziomu doświadczenia</span>
-                        <span v-if="summary.rewards.gold"><strong>{{ fmt(summary.rewards.gold) }}</strong> złota</span>
-                        <span v-if="summary.rewards.honor_points"><strong>{{ fmt(summary.rewards.honor_points) }}</strong> punktów honoru</span>
-                        <span v-for="reward in summary.rewards.items" :key="reward.item_id" class="inline-flex items-center gap-1">
-                            <img v-if="item(reward.item_id).src" :src="item(reward.item_id).src!" class="h-6 w-6" :alt="item(reward.item_id).name" />
-                            <strong v-if="reward.quantity > 1">{{ reward.quantity }}×</strong> {{ item(reward.item_id).name }}
-                        </span>
-                    </div>
+                    <ul class="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+                        <li v-if="summary.rewards.exp"><strong>{{ fmt(summary.rewards.exp) }}</strong> doświadczenia</li>
+                        <li v-if="summary.rewards.exp_percent"><strong>{{ summary.rewards.exp_percent }}%</strong> poziomu doświadczenia</li>
+                        <li v-if="summary.rewards.gold"><strong>{{ fmt(summary.rewards.gold) }}</strong> złota</li>
+                        <li v-if="summary.rewards.honor_points"><strong>{{ fmt(summary.rewards.honor_points) }}</strong> punktów honoru</li>
+                        <li v-for="reward in summary.rewards.items" :key="`${reward.item_id}-${reward.quantity}`" :class="{ 'basis-full': reward.professions?.length }">
+                            <span class="inline-flex items-center gap-1">
+                                <img v-if="item(reward.item_id).src" :src="item(reward.item_id).src!" width="24" height="24" alt="" />
+                                <strong v-if="reward.quantity > 1">{{ reward.quantity }}×</strong> {{ item(reward.item_id).name }}
+                            </span>
+                            <span v-if="reward.professions?.length" class="ml-1 text-surface-600 dark:text-surface-300">
+                                — {{ reward.professions.join(', ') }}
+                            </span>
+                        </li>
+                    </ul>
                 </div>
 
                 <Message v-for="warning in walkthrough.warnings" :key="warning" severity="warn" :closable="false" class="mt-4">

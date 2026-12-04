@@ -49,6 +49,50 @@ class QuestWalkthroughGeneratorTest extends TestCase
         $this->assertSame([['item_id' => 901, 'quantity' => 3]], $summary['rewards']['items']);
     }
 
+    public function test_it_groups_item_rewards_by_the_professions_that_receive_them(): void
+    {
+        $profession = $this->node(100, 'profession', null, []);
+        $offer = $this->special(100, 'Weź księgę i monetę.', [
+            'setQuestStep' => ['value' => 10],
+            'addItems' => ['value' => [900, 901], 'value2' => [1, 1]],
+        ]);
+        $this->start(100, $offer, ['questBeforeStep' => ['value' => 'q-'.self::QUEST]]);
+        $this->option($offer, 'Wrócę z księgą.');
+        $this->start(100, $profession, ['questStep' => ['value' => 's-10']]);
+
+        foreach ([
+            'w - Wojownik' => 902,
+            'p - Paladyn' => 903,
+            'm - Mag' => 903,
+            'b - Tancerz Ostrzy' => 902,
+            't - Tropiciel' => 903,
+            'h - Łowca' => 902,
+        ] as $label => $itemId) {
+            $reward = $this->special(100, 'Nagroda za księgę.', []);
+            $this->edge($this->option($profession, $label), $reward);
+            $claim = $this->option($reward, 'Odbierz nagrodę.', [
+                'items' => ['value' => [900], 'value2' => [1], 'consume' => true],
+            ]);
+            $this->edge($claim, $this->special(100, 'Dziękuję.', [
+                'setQuestStep' => ['value' => 20],
+                'addItems' => ['value' => [$itemId], 'value2' => [1]],
+            ]));
+        }
+
+        $walkthrough = $this->generator([100 => 'Karczmarz'], [
+            ['id' => 10, 'name' => 'Oddaj księgę'],
+            ['id' => 20, 'name' => 'Koniec', 'visible_in_quest_list' => false],
+        ])->generate(self::QUEST);
+
+        $this->assertTrue($walkthrough['finished']);
+        $this->assertSame([
+            ['item_id' => 901, 'quantity' => 1],
+            ['item_id' => 902, 'quantity' => 1, 'professions' => ['Wojownik', 'Tancerz Ostrzy', 'Łowca']],
+            ['item_id' => 903, 'quantity' => 1, 'professions' => ['Paladyn', 'Mag', 'Tropiciel']],
+        ], $walkthrough['summary']['rewards']['items']);
+        $this->assertArrayHasKey(903, (array) $walkthrough['references']['items']);
+    }
+
     public function test_finished_quest_gets_no_detour_for_items_of_unused_branches(): void
     {
         $dialogs = $this->tavernQuest();

@@ -2,6 +2,8 @@
 
 namespace App\Services\QuestWalkthrough;
 
+use App\Enums\Profession;
+
 /**
  * Builds a player-facing walkthrough of a quest from world-template data.
  *
@@ -11,7 +13,7 @@ namespace App\Services\QuestWalkthrough;
 class QuestWalkthroughGenerator
 {
     /** Bump whenever the output shape or interpretation changes; forces regeneration. */
-    public const VERSION = 3;
+    public const VERSION = 4;
 
     private const MAX_LOCATIONS = 12;
 
@@ -36,23 +38,71 @@ class QuestWalkthroughGenerator
         if ($steps === []) {
             $result = ['sections' => [], 'warnings' => ['Quest nie ma żadnych kroków.'], 'finished' => false];
         } else {
-            $budget = self::SEARCH_BUDGET;
-            $this->deadline = microtime(true) + self::TIME_LIMIT_SECONDS;
-            $result = $this->walk($simulator, $steps, QuestDialogSimulator::initialState(), [], [], $budget);
+            $result = $this->replay($simulator, $steps);
+        }
+
+        $professionRewards = null;
+        if ($simulator->encounteredProfession()) {
+            [$result, $professionRewards] = $this->replayByProfession($questId, $steps);
         }
 
         $sections = $this->decorateSections($result['sections'], collect($steps)->keyBy('id')->all());
+        $summary = $this->summary($sections);
+        if ($professionRewards !== null) {
+            $summary['rewards']['items'] = $professionRewards;
+        }
 
         return [
             'quest' => ['id' => $quest['id'], 'name' => $quest['name']],
             'status' => $sections === [] ? 'empty' : ($result['warnings'] === [] ? 'complete' : 'partial'),
             'finished' => $result['finished'],
-            'summary' => $this->summary($sections),
+            'summary' => $summary,
             'sections' => $sections,
             'warnings' => $result['warnings'],
-            'references' => $this->references($sections),
+            'references' => $this->references($sections, $summary['rewards']['items']),
             'generator_version' => self::VERSION,
         ];
+    }
+
+    private function replay(QuestDialogSimulator $simulator, array $steps): array
+    {
+        $budget = self::SEARCH_BUDGET;
+        $this->deadline = microtime(true) + self::TIME_LIMIT_SECONDS;
+
+        return $this->walk($simulator, $steps, QuestDialogSimulator::initialState(), [], [], $budget);
+    }
+
+    private function replayByProfession(int $questId, array $steps): array
+    {
+        $representative = null;
+        $rewards = [];
+        $professions = Profession::cases();
+
+        foreach ($professions as $profession) {
+            $result = $this->replay(new QuestDialogSimulator($this->data, $questId, $profession), $steps);
+            if ($representative === null || (! $representative['finished']
+                && ($result['finished'] || $this->progress($result['sections']) > $this->progress($representative['sections'])))) {
+                $representative = $result;
+            }
+
+            if (! $result['finished']) {
+                continue;
+            }
+
+            foreach ($this->summary($result['sections'])['rewards']['items'] as $item) {
+                $key = $item['item_id'].':'.$item['quantity'];
+                $rewards[$key] ??= $item;
+                $rewards[$key]['professions'][] = $profession->description();
+            }
+        }
+
+        foreach ($rewards as &$reward) {
+            if (count($reward['professions']) === count($professions)) {
+                unset($reward['professions']);
+            }
+        }
+
+        return [$representative, array_values($rewards)];
     }
 
     /**
@@ -717,9 +767,9 @@ class QuestWalkthroughGenerator
     /**
      * Names, graphics and known sources of every item referenced by the walkthrough.
      */
-    private function references(array $sections): array
+    private function references(array $sections, array $rewardItems): array
     {
-        $itemIds = [];
+        $itemIds = array_fill_keys(array_column($rewardItems, 'item_id'), true);
         array_walk_recursive($sections, function ($value, $key) use (&$itemIds): void {
             if ($key === 'item_id' && is_numeric($value)) {
                 $itemIds[(int) $value] = true;

@@ -2,6 +2,7 @@
 
 namespace App\Services\QuestWalkthrough;
 
+use App\Enums\Profession;
 use Closure;
 
 /**
@@ -25,15 +26,6 @@ class QuestDialogSimulator
     /** Option actions after which the engine closes the dialog (DialogOptionActionService returns true). */
     private const TERMINATING_OPTION_ACTIONS = ['SELF_KILL', 'BATTLE', 'KILL_AND_LOOT', 'KILL', 'SHOW_MAIL', 'SHOW_AUCTIONS', 'SHOW_DEPOSIT', 'SHOW_CLAN_DEPOSIT'];
 
-    private const PROFESSIONS = [
-        'w' => 'Wojownik',
-        'p' => 'Paladyn',
-        'm' => 'Mag',
-        'b' => 'Tancerz ostrzy',
-        't' => 'Tropiciel',
-        'h' => 'Łowca',
-    ];
-
     /** @var array<int, int> step id => position in quest */
     private array $stepPositions = [];
 
@@ -42,9 +34,12 @@ class QuestDialogSimulator
 
     private bool $assumeOtherQuests = false;
 
+    private bool $encounteredProfession = false;
+
     public function __construct(
         private readonly QuestWalkthroughWorldData $data,
         private readonly int $questId,
+        private readonly ?Profession $profession = null,
     ) {
         foreach ($data->steps($questId) as $position => $step) {
             $this->stepPositions[$step['id']] = $position;
@@ -59,6 +54,11 @@ class QuestDialogSimulator
                 }
             }
         }
+    }
+
+    public function encounteredProfession(): bool
+    {
+        return $this->encounteredProfession;
     }
 
     /**
@@ -301,19 +301,9 @@ class QuestDialogSimulator
                 return $positions;
 
             case 'profession':
-                $positions = [];
-                foreach ($this->data->optionsByNode[$node['id']] ?? [] as $option) {
-                    $code = strtolower(substr(trim((string) $option['label']), 0, 1));
-                    $profession = self::PROFESSIONS[$code] ?? $option['label'];
-                    foreach ($this->selectableEdges($this->data->edgesByOption[$option['id']] ?? [], $state) as $candidate) {
-                        $positions = [...$positions, ...$this->traverse($candidate['edge'], $state, [
-                            ['type' => 'profession', 'profession' => $code, 'text' => "Dotyczy profesji: {$profession}"],
-                            ...$candidate['assumptions'],
-                        ], $timeline, $clicks, $depth + 1)];
-                    }
-                }
+                $this->encounteredProfession = true;
 
-                return $positions;
+                return $this->traverseProfession($node['id'], $state, $timeline, $clicks, $depth);
 
             case 'minigame':
                 $minigame = data_get($node['action_data'], 'minigame.type', 'random');
@@ -375,6 +365,33 @@ class QuestDialogSimulator
                     'clicks' => $clicks,
                 ]];
         }
+    }
+
+    /** @return list<array> */
+    private function traverseProfession(int $nodeId, array $state, array $timeline, int $clicks, int $depth): array
+    {
+        $options = $this->data->optionsByNode[$nodeId] ?? [];
+        usort($options, fn (array $a, array $b): int => $a['id'] <=> $b['id']);
+        $positions = [];
+        $seen = [];
+
+        foreach ($options as $option) {
+            $code = strtolower(substr(trim((string) $option['label']), 0, 1));
+            $profession = Profession::tryFrom($code);
+            if ($profession === null || isset($seen[$code]) || ($this->profession !== null && $this->profession !== $profession)) {
+                continue;
+            }
+
+            $seen[$code] = true;
+            foreach ($this->selectableEdges($this->data->edgesByOption[$option['id']] ?? [], $state) as $candidate) {
+                $positions = [...$positions, ...$this->traverse($candidate['edge'], $state, [
+                    ['type' => 'profession', 'profession' => $code, 'text' => 'Dotyczy profesji: '.$profession->description()],
+                    ...$candidate['assumptions'],
+                ], $timeline, $clicks, $depth + 1)];
+            }
+        }
+
+        return $positions !== [] ? $positions : [$this->end('close', $state, $timeline, $clicks)];
     }
 
     /**

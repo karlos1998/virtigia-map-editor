@@ -110,7 +110,7 @@ export interface WalkthroughResource {
             exp_percent: number;
             gold: number;
             honor_points: number;
-            items: { item_id: number; quantity: number }[];
+            items: { item_id: number; quantity: number; professions?: string[] }[];
             blessings: number[];
         };
         required_items: { item_id: number; quantity: number }[];
