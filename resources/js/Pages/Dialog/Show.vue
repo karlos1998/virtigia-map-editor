@@ -14,6 +14,7 @@ import ProfessionNode from '@/Pages/Dialog/ProfessionNode.vue';
 import MinigameNode from '@/Pages/Dialog/MinigameNode.vue';
 import DialogEdge from '@/Pages/Dialog/DialogEdge.vue';
 import DialogActivityLogsTable from '@/Pages/Dialog/Partials/DialogActivityLogsTable.vue';
+import DialogDebugPanel from '@/Pages/Dialog/Partials/DialogDebugPanel.vue';
 import DialogQuestAvailabilityPanel from '@/Pages/Dialog/Partials/DialogQuestAvailabilityPanel.vue';
 import type { DialogQuestAvailability } from '@/Resources/DialogQuestAvailability.resource';
 import { DialogResource } from '@/Resources/Dialog.resource';
@@ -950,6 +951,10 @@ const items = ref([
                     <i class="pi pi-history mr-2" />
                     Historia
                 </Tab>
+                <Tab value="debug">
+                    <i class="pi pi-code mr-2" aria-hidden="true" />
+                    Debug
+                </Tab>
             </TabList>
 
             <TabPanels>
@@ -1172,6 +1177,10 @@ const items = ref([
 
                 <TabPanel value="history" class="dialog-scroll-panel">
                     <DialogActivityLogsTable :logs="props.logs" />
+                </TabPanel>
+
+                <TabPanel value="debug" class="dialog-scroll-panel">
+                    <DialogDebugPanel v-if="activeTab === 'debug'" :key="props.dialog.id" :dialog-id="props.dialog.id" />
                 </TabPanel>
             </TabPanels>
         </Tabs>

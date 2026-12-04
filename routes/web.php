@@ -87,6 +87,7 @@ Route::middleware(['auth'])->group(function () {
                     Route::post('dialogs', [DialogController::class, 'store'])->name('dialogs.store');
                     Route::get('dialogs/search', [DialogController::class, 'search'])->name('dialogs.search');
                     Route::get('dialogs/{dialog}', [DialogController::class, 'show'])->name('dialogs.show');
+                    Route::get('dialogs/{dialog}/debug', [DialogController::class, 'debug'])->name('dialogs.debug');
                     Route::patch('dialogs/{dialog}', [DialogController::class, 'update'])->name('dialogs.update');
                     Route::delete('dialogs/{dialog}', [DialogController::class, 'destroy'])->name('dialogs.destroy');
                     Route::post('dialogs/{dialog}/copy', [DialogController::class, 'copyDialog'])->name('dialogs.copy');

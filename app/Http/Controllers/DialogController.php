@@ -18,6 +18,7 @@ use App\Http\Requests\UpdateDialogNodeOptionRequest;
 use App\Http\Requests\UpdateDialogNodeRequest;
 use App\Http\Requests\UpdateDialogRequest;
 use App\Http\Requests\UpdateStartNodeEdgesRequest;
+use App\Http\Resources\DialogDebugResource;
 use App\Http\Resources\DialogEdgeResource;
 use App\Http\Resources\DialogNodeOptionResource;
 use App\Http\Resources\DialogNodeResource;
@@ -155,6 +156,11 @@ class DialogController extends Controller
             'availableRules' => DialogNodeOptionRule::list(),
             'dialogNodeAdditionalActionsList' => DialogNodeAdditionalAction::toDropdownList(),
         ]);
+    }
+
+    public function debug(Dialog $dialog): DialogDebugResource
+    {
+        return DialogDebugResource::make($dialog->load(['nodes.options', 'edges']));
     }
 
     public function addNode(Dialog $dialog, StoreDialogNodeRequest $request)

@@ -140,6 +140,31 @@ class QuestWalkthroughTest extends TestCase
         $this->assertSame('retro', (new RefreshQuestWalkthroughsJob('retro'))->uniqueId());
     }
 
+    public function test_dialog_debug_returns_the_saved_graph_without_editor_transforms(): void
+    {
+        DB::table('dialog_edges')->where('id', 3)->update(['rules' => json_encode(['level' => ['value' => 20]])]);
+        DB::table('dialog_nodes')->where('id', 3)->update(['additional_actions' => '{}']);
+        DB::table('dialog_node_options')->where('id', 3)->update(['rules' => '[]']);
+
+        $response = $this->getJson(route('dialogs.debug', 5))
+            ->assertOk()
+            ->assertJsonPath('id', 5)
+            ->assertJsonPath('name', 'Karczmarz')
+            ->assertJsonCount(4, 'nodes')
+            ->assertJsonCount(3, 'edges')
+            ->assertJsonFragment(['additional_action' => 'ADD_LEVELS'])
+            ->assertJsonFragment(['source_option_id' => 2, 'target_node_id' => 4]);
+
+        $graph = json_decode($response->getContent(), flags: JSON_THROW_ON_ERROR);
+        $nodes = collect($graph->nodes)->keyBy('id');
+        $this->assertInstanceOf(\stdClass::class, $nodes[3]->additional_actions);
+        $options = collect($nodes[3]->options)->keyBy('id');
+        $this->assertSame(20, $options[2]->rules->level->value);
+        $this->assertSame([], $options[3]->rules);
+        $this->assertSame(10, $nodes[4]->additional_actions->setQuestStep->value);
+        $this->assertSame(20, collect($graph->edges)->keyBy('id')[3]->rules->level->value);
+    }
+
     private function seedQuest(): void
     {
         $now = now();
