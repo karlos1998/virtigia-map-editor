@@ -94,6 +94,34 @@ class QuestWalkthroughGeneratorTest extends TestCase
         $this->assertArrayHasKey(903, (array) $walkthrough['references']['items']);
     }
 
+    public function test_a_minigame_walkthrough_takes_only_the_exact_success_handle(): void
+    {
+        $minigame = $this->node(100, 'minigame', null, []);
+        $this->start(100, $minigame);
+
+        foreach (['source-fail' => 900, 'source-unsuccessful' => 902, 'source-success' => 901] as $handle => $itemId) {
+            $target = $this->special(100, 'Wynik minigry.', [
+                'setQuestStep' => ['value' => 10],
+                'addItems' => ['value' => [$itemId], 'value2' => [1]],
+            ]);
+            $this->edgesByNode[$minigame][] = [
+                'id' => $this->nextId++,
+                'source_node_id' => $minigame,
+                'source_option_id' => null,
+                'source_handle' => $handle,
+                'target_node_id' => $target,
+                'rules' => [],
+            ];
+        }
+
+        $walkthrough = $this->generator([100 => 'Karczmarz'], [
+            ['id' => 10, 'name' => 'Koniec', 'visible_in_quest_list' => false],
+        ])->generate(self::QUEST);
+
+        $this->assertTrue($walkthrough['finished']);
+        $this->assertSame([['item_id' => 901, 'quantity' => 1]], $walkthrough['summary']['rewards']['items']);
+    }
+
     public function test_finished_quest_gets_no_detour_for_items_of_unused_branches(): void
     {
         $dialogs = $this->tavernQuest();

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\MinigameOutcome;
 use App\Enums\Profession;
 use App\Http\Resources\DialogResource;
 use App\Models\Dialog;
@@ -162,7 +163,7 @@ class DialogService extends BaseService
 
             $sourceHandle = $data['sourceHandle'] ?? null;
             if ($sourceNode->type === 'minigame') {
-                if (! in_array($sourceHandle, ['source-success', 'source-fail'], true)) {
+                if (! in_array($sourceHandle, MinigameOutcome::valuesToList(), true)) {
                     throw \Illuminate\Validation\ValidationException::withMessages([
                         'message' => 'Minigra obsługuje tylko wyjścia sukces i porażka.',
                     ]);

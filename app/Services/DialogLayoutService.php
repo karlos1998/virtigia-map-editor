@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\MinigameOutcome;
 use App\Models\Dialog;
 use App\Models\DialogEdge;
 use App\Models\DialogNode;
@@ -221,11 +222,7 @@ class DialogLayoutService
 
     private function directHandleSort(?string $sourceHandle): int
     {
-        return match ($sourceHandle) {
-            'source-success' => 0,
-            'source-fail' => 1,
-            default => 0,
-        };
+        return $sourceHandle === MinigameOutcome::FAILURE->value ? 1 : 0;
     }
 
     /**

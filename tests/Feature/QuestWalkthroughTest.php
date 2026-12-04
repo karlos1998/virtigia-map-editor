@@ -165,6 +165,16 @@ class QuestWalkthroughTest extends TestCase
         $this->assertSame(20, collect($graph->edges)->keyBy('id')[3]->rules->level->value);
     }
 
+    public function test_minigame_nodes_expose_the_canonical_handles_to_the_editor(): void
+    {
+        $this->postJson(route('dialogs.nodes.store', 5), [
+            'type' => 'minigame',
+            'position' => ['x' => 80, 'y' => 120],
+        ])->assertOk()
+            ->assertJsonPath('node.data.outcome_handles.success', 'source-success')
+            ->assertJsonPath('node.data.outcome_handles.failure', 'source-fail');
+    }
+
     public function test_profession_nodes_created_and_imported_in_the_editor_store_codes(): void
     {
         $codes = ['w', 'p', 'm', 'b', 't', 'h'];

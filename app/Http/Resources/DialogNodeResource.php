@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Enums\MinigameOutcome;
 use App\Models\Map;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -135,6 +136,10 @@ class DialogNodeResource extends JsonResource
                     'dragHandle' => '.node-drag-handle',
                     'data' => [
                         'dialog_id' => $this->resource->source_dialog_id,
+                        'outcome_handles' => [
+                            'success' => MinigameOutcome::SUCCESS->value,
+                            'failure' => MinigameOutcome::FAILURE->value,
+                        ],
                         'action_data' => [
                             'minigame' => $this->resource->action_data['minigame'] ?? [
                                 'type' => 'pipes',

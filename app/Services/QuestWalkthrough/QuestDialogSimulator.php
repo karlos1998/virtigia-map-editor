@@ -2,6 +2,7 @@
 
 namespace App\Services\QuestWalkthrough;
 
+use App\Enums\MinigameOutcome;
 use App\Enums\Profession;
 use Closure;
 
@@ -309,7 +310,7 @@ class QuestDialogSimulator
                 $minigame = data_get($node['action_data'], 'minigame.type', 'random');
                 $positions = [];
                 foreach ($this->data->edgesByNode[$node['id']] ?? [] as $minigameEdge) {
-                    if (! str_contains((string) $minigameEdge['source_handle'], 'success')) {
+                    if ($minigameEdge['source_handle'] !== MinigameOutcome::SUCCESS->value) {
                         continue;
                     }
                     $positions = [...$positions, ...$this->traverse($minigameEdge, $state, [[

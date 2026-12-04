@@ -11,6 +11,7 @@ type MinigameType = 'pipes' | 'saper' | 'mastermind' | 'random';
 
 const props = defineProps<NodeProps<{
     dialog_id: number;
+    outcome_handles: Record<'success' | 'failure', string>;
     action_data?: {
         minigame?: {
             type?: MinigameType;
@@ -45,15 +46,15 @@ watch(() => props.data.edges, (value) => {
     localEdges.value = value ?? [];
 }, { deep: true });
 
-const successEdge = computed(() => localEdges.value.find((edge) => edge.source_handle === 'source-success'));
-const failEdge = computed(() => localEdges.value.find((edge) => edge.source_handle === 'source-fail'));
+const successEdge = computed(() => localEdges.value.find((edge) => edge.source_handle === props.data.outcome_handles.success));
+const failEdge = computed(() => localEdges.value.find((edge) => edge.source_handle === props.data.outcome_handles.failure));
 
 const hasSuccessConnection = computed(() => {
-    return edges.value.some((edge) => edge.source === props.id && edge.sourceHandle === 'source-success');
+    return edges.value.some((edge) => edge.source === props.id && edge.sourceHandle === props.data.outcome_handles.success);
 });
 
 const hasFailConnection = computed(() => {
-    return edges.value.some((edge) => edge.source === props.id && edge.sourceHandle === 'source-fail');
+    return edges.value.some((edge) => edge.source === props.id && edge.sourceHandle === props.data.outcome_handles.failure);
 });
 
 const save = (): void => {
@@ -129,12 +130,12 @@ const edgeLabel = (edge?: DialogNodeOptionEdgeWithRules): string => {
                     <span>{{ edgeLabel(successEdge) }}</span>
                 </div>
                 <Handle
-                    id="source-success"
+                    :id="data.outcome_handles.success"
                     v-tooltip.top="'Wyjście po wygranej minigrze'"
                     class="dialog-output success"
                     type="source"
                     :position="Position.Right"
-                    @contextmenu.prevent="removeSourceConnections('source-success')"
+                    @contextmenu.prevent="removeSourceConnections(data.outcome_handles.success)"
                 />
             </div>
 
@@ -144,12 +145,12 @@ const edgeLabel = (edge?: DialogNodeOptionEdgeWithRules): string => {
                     <span>{{ edgeLabel(failEdge) }}</span>
                 </div>
                 <Handle
-                    id="source-fail"
+                    :id="data.outcome_handles.failure"
                     v-tooltip.top="'Wyjście po przegranej minigrze'"
                     class="dialog-output fail"
                     type="source"
                     :position="Position.Right"
-                    @contextmenu.prevent="removeSourceConnections('source-fail')"
+                    @contextmenu.prevent="removeSourceConnections(data.outcome_handles.failure)"
                 />
             </div>
         </div>

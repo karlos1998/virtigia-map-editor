@@ -6,6 +6,7 @@ use App\Enums\BaseItemCategory;
 use App\Enums\BaseItemCurrency;
 use App\Enums\BaseItemRarity;
 use App\Enums\DialogCounterScope;
+use App\Enums\MinigameOutcome;
 use App\Enums\Profession;
 use App\Facades\AssetUrl;
 use App\Models\BaseItem;
@@ -610,7 +611,7 @@ class GameContentSearchService
                 'minigame' => [
                     'purpose' => 'Starts a minigame and branches on its result.',
                     'action_data' => ['minigame' => ['type' => 'pipes|saper|mastermind|random', 'difficulty' => 'integer 1-3']],
-                    'outputs' => ['source-success' => 'win', 'source-fail' => 'loss'],
+                    'outputs' => [MinigameOutcome::SUCCESS->value => 'win', MinigameOutcome::FAILURE->value => 'loss'],
                     'requirements' => 'Each result handle may have at most one edge.',
                 ],
             ],
