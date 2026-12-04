@@ -85,6 +85,7 @@ class QuestWalkthroughGeneratorTest extends TestCase
         ])->generate(self::QUEST);
 
         $this->assertTrue($walkthrough['finished']);
+        $this->assertSame(3, $walkthrough['generator_version']);
         $this->assertSame([
             ['item_id' => 901, 'quantity' => 1],
             ['item_id' => 902, 'quantity' => 1, 'professions' => ['Wojownik', 'Tancerz Ostrzy', 'Łowca']],

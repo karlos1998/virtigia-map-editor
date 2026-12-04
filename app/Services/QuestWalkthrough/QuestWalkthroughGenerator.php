@@ -13,7 +13,10 @@ use App\Enums\Profession;
 class QuestWalkthroughGenerator
 {
     /** Bump whenever the output shape or interpretation changes; forces regeneration. */
-    public const VERSION = 4;
+    public const VERSION = 5;
+
+    /** Public readers can consume the additive profession metadata in the existing format. */
+    private const FORMAT_VERSION = 3;
 
     private const MAX_LOCATIONS = 12;
 
@@ -60,7 +63,7 @@ class QuestWalkthroughGenerator
             'sections' => $sections,
             'warnings' => $result['warnings'],
             'references' => $this->references($sections, $summary['rewards']['items']),
-            'generator_version' => self::VERSION,
+            'generator_version' => self::FORMAT_VERSION,
         ];
     }
 
