@@ -62,6 +62,7 @@ class AiChangeSetService
         'attach_item_to_shop',
         'attach_item_to_base_npc_loot',
         'create_map',
+        'copy_map_bundle',
         'update_map_collisions',
         'create_base_npc',
         'create_map_transition',
@@ -76,6 +77,7 @@ class AiChangeSetService
         private readonly MapService $mapService,
         private readonly BaseNpcService $baseNpcService,
         private readonly OutfitAssetService $outfits,
+        private readonly MapBundleCopyService $mapBundles,
     ) {}
 
     /** @param array<int, array<string, mixed>> $operations */
@@ -126,8 +128,15 @@ class AiChangeSetService
         $validation = $this->validateOperations($operations);
 
         if (! $validation['valid']) {
+            if (isset($changeSet->validation['map_bundle'])) {
+                $validation['map_bundle'] = $changeSet->validation['map_bundle'];
+            }
             $changeSet->update(['validation' => $validation, 'revision' => $changeSet->revision + 1]);
             throw ValidationException::withMessages(['operations' => $validation['errors']]);
+        }
+
+        if (data_get($changeSet->validation, 'map_bundle.fingerprint') !== data_get($validation, 'map_bundle.fingerprint')) {
+            throw ValidationException::withMessages(['operations' => 'Pakiet źródłowy zmienił się od utworzenia szkicu. Przygotuj nowy szkic.']);
         }
 
         $claimed = AiChangeSet::query()->whereKey($changeSetId)
@@ -145,14 +154,19 @@ class AiChangeSetService
 
         $changeSet->refresh();
         $uploadedOutfits = [];
+        $uploadedMapCopyAssets = [];
 
         try {
             [$result, $beforeSnapshot, $afterSnapshot] = DB::connection($this->connectionName())->transaction(
-                function () use ($operations, $changeSet, $user, &$uploadedOutfits): array {
-                    return $this->executeOperations($operations, $changeSet->world, $user, $uploadedOutfits);
+                function () use ($operations, $changeSet, $user, &$uploadedOutfits, &$uploadedMapCopyAssets): array {
+                    return $this->executeOperations($operations, $changeSet, $user, $uploadedOutfits, $uploadedMapCopyAssets);
                 },
             );
         } catch (Throwable $throwable) {
+            if ($uploadedMapCopyAssets !== []) {
+                Storage::disk('s3')->delete($uploadedMapCopyAssets);
+            }
+
             foreach ($uploadedOutfits as $src) {
                 $this->outfits->discard($src);
             }
@@ -242,6 +256,10 @@ class AiChangeSetService
                 GameMap::query()->findOrFail($snapshot['id'])->forceFill($snapshot)->save();
             }
 
+            if ($result['map_bundle'] ?? false) {
+                GameMap::query()->whereKey($result['created']['maps'])->update(['parent_map_id' => null]);
+            }
+
             foreach (GameMap::query()->whereIn('id', data_get($result, 'created.maps', []))->get() as $map) {
                 Storage::disk('s3')->delete('img/locations/'.ltrim((string) $map->src, '/'));
                 if ($map->thumbnail_src) {
@@ -303,7 +321,7 @@ class AiChangeSetService
 
     /**
      * @param  array<int, array<string, mixed>>  $operations
-     * @return array{valid: bool, errors: array<int, string>, warnings: array<int, string>}
+     * @return array{valid: bool, errors: array<int, string>, warnings: array<int, string>, map_bundle?: array<string, mixed>}
      */
     public function validateOperations(array $operations): array
     {
@@ -320,6 +338,25 @@ class AiChangeSetService
 
         if ($errors !== []) {
             return ['valid' => false, 'errors' => $errors, 'warnings' => $warnings];
+        }
+
+        if (in_array('copy_map_bundle', array_column($operations, 'type'), true)) {
+            if (count($operations) !== 1) {
+                return ['valid' => false, 'errors' => ['copy_map_bundle wymaga osobnego szkicu.'], 'warnings' => []];
+            }
+
+            try {
+                $plan = $this->mapBundles->plan(reset($operations)['data'] ?? []);
+            } catch (ValidationException $exception) {
+                return ['valid' => false, 'errors' => $exception->validator->errors()->all(), 'warnings' => []];
+            }
+
+            return [
+                'valid' => true,
+                'errors' => [],
+                'warnings' => $plan['warnings'],
+                'map_bundle' => $plan['summary'] + ['fingerprint' => $plan['fingerprint']],
+            ];
         }
 
         $questKeys = [];
@@ -1785,8 +1822,9 @@ class AiChangeSetService
      * @param  array<int, array<string, mixed>>  $operations
      * @return array{0: array<string, mixed>, 1: array<string, mixed>, 2: array<string, mixed>}
      */
-    private function executeOperations(array $operations, string $world, User $user, array &$uploadedOutfits): array
+    private function executeOperations(array $operations, AiChangeSet $changeSet, User $user, array &$uploadedOutfits, array &$uploadedMapCopyAssets): array
     {
+        $world = $changeSet->world;
         $result = [
             'created' => [
                 'quests' => [],
@@ -1804,6 +1842,19 @@ class AiChangeSetService
             'references' => ['quests' => [], 'steps' => [], 'dialogs' => [], 'items' => [], 'maps' => [], 'base_npcs' => []],
         ];
         $before = ['quests' => [], 'dialogs' => [], 'npcs' => [], 'base_items' => [], 'map_transitions' => [], 'maps' => []];
+
+        $firstOperation = reset($operations);
+        if ($firstOperation['type'] === 'copy_map_bundle') {
+            $plan = $this->mapBundles->plan($firstOperation['data'], lockLinkedMaps: true);
+            if ($plan['fingerprint'] !== data_get($changeSet->validation, 'map_bundle.fingerprint')) {
+                throw ValidationException::withMessages(['operations' => 'Pakiet źródłowy zmienił się od utworzenia szkicu. Przygotuj nowy szkic.']);
+            }
+
+            $result['created'] = array_replace($result['created'], $this->mapBundles->copy($plan, $world, $uploadedMapCopyAssets));
+            $result['map_bundle'] = true;
+
+            return [$result, $before, $this->snapshotTouchedEntities($result)];
+        }
 
         foreach ($operations as $operation) {
             if ($operation['type'] === 'create_map') {
@@ -2474,7 +2525,17 @@ class AiChangeSetService
         )));
         $baseNpcIds = data_get($result, 'created.base_npcs', []);
 
+        $bundleSnapshots = [];
+        if ($result['map_bundle'] ?? false) {
+            $bundleSnapshots['map_bundle'] = [
+                'maps' => GameMap::query()->whereKey($mapIds)->orderBy('id')->get()->map->getAttributes()->all(),
+                'base_npcs' => BaseNpc::query()->whereKey($baseNpcIds)->orderBy('id')->get()->map->getAttributes()->all(),
+                'npcs' => Npc::query()->whereKey($npcIds)->orderBy('id')->get()->map->getAttributes()->all(),
+            ];
+        }
+
         return [
+            ...$bundleSnapshots,
             'quests' => Quest::query()->whereIn('id', $questIds)->orderBy('id')->get()
                 ->mapWithKeys(fn (Quest $quest): array => [(string) $quest->id => $this->snapshotQuest($quest)])->all(),
             'dialogs' => Dialog::query()->whereIn('id', $dialogIds)->orderBy('id')->get()
@@ -2874,6 +2935,10 @@ class AiChangeSetService
         }
 
         $createdNpcIds = data_get($result, 'created.npcs', []);
+        if (($result['map_bundle'] ?? false) && GameMap::query()->whereIn('parent_map_id', $result['created']['maps'])
+            ->whereNotIn('id', $result['created']['maps'])->exists()) {
+            throw ValidationException::withMessages(['change_set' => 'Utworzona mapa została później przypisana jako mapa nadrzędna.']);
+        }
         foreach (GameMap::query()->whereIn('id', data_get($result, 'created.maps', []))->get() as $map) {
             $outsideDoor = Door::query()
                 ->where(fn ($query) => $query->where('map_id', $map->id)->orWhere('go_map_id', $map->id))

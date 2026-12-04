@@ -48,6 +48,7 @@ use App\Services\Mcp\RetroEngineAnalysisService;
 use App\Services\OutfitAssetService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
@@ -80,6 +81,9 @@ class VirtigiaContentServerTest extends TestCase
         $this->assertContains('draft_change_set', $toolNames);
         $this->assertContains('apply_change_set', $toolNames);
         $this->assertContains('revert_change_set', $toolNames);
+
+        $draftSchema = collect($payload['result']['tools'])->firstWhere('name', 'draft_change_set')['inputSchema'];
+        $this->assertContains('copy_map_bundle', data_get($draftSchema, 'properties.operations.items.properties.type.enum'));
     }
 
     public function test_protected_resource_metadata_points_to_virtigia_oauth(): void
@@ -231,6 +235,112 @@ class VirtigiaContentServerTest extends TestCase
         } finally {
             DynamicModel::clearGlobalConnection();
         }
+    }
+
+    public function test_map_bundle_copies_assets_placements_and_explicit_external_transitions_and_can_be_reverted(): void
+    {
+        Storage::fake('s3');
+        app(McpWorldService::class)->use('test');
+
+        try {
+            $outside = $this->createMap('Istniejąca mapa docelowa', 8, 8);
+            $firstMapId = (int) GameMap::query()->max('id') + 10;
+            $secondMapId = $firstMapId + 1;
+            $source = $this->createMapBundleSource($firstMapId, $secondMapId);
+            $user = User::factory()->create();
+            $service = app(AiChangeSetService::class);
+            $operation = [
+                'type' => 'copy_map_bundle',
+                'data' => [
+                    'source_world' => 'bundle-source',
+                    'map_ids' => [$firstMapId, $secondMapId],
+                    'map_links' => [['source_id' => 80, 'target_id' => $outside->id]],
+                ],
+            ];
+
+            $draft = $service->draft($user, 'test', 'Kopia budynku', null, [$operation]);
+            $this->assertCount(4, $draft->validation['map_bundle']['transitions']);
+            $this->assertCount(2, $draft->validation['map_bundle']['locations']);
+            $this->assertStringContainsString('dwa nadmiarowe zera', implode(' ', $draft->validation['warnings']));
+            $this->assertStringContainsString('Pominięto przejście 5', implode(' ', $draft->validation['warnings']));
+            $this->assertFalse(GameMap::query()->whereKey($firstMapId)->exists());
+
+            $applied = $service->apply($user, $draft->id, $draft->revision);
+            $map = GameMap::query()->findOrFail($firstMapId);
+            $this->assertSame('0100', $map->col);
+            $this->assertSame($firstMapId, GameMap::query()->findOrFail($secondMapId)->parent_map_id);
+            $this->assertSame($outside->id, $map->parent_map_id);
+            $npc = Npc::query()->findOrFail($applied->result['created']['npcs'][0]);
+            $this->assertSame([$firstMapId, $secondMapId], $npc->locations()->orderBy('map_id')->pluck('map_id')->all());
+            $this->assertSame(3, $npc->base->wt);
+            $this->assertSame('parter', Storage::disk('s3')->get('img/locations/'.$map->src));
+            $npcAsset = 'img/npc/'.$npc->base->src;
+            $this->assertSame('npc bytes', Storage::disk('s3')->get($npcAsset));
+            $this->assertTrue(Door::query()->where(['map_id' => $outside->id, 'go_map_id' => $firstMapId, 'min_lvl' => null])->exists());
+            $this->assertTrue(Door::query()->where(['map_id' => $firstMapId, 'go_map_id' => $outside->id, 'min_lvl' => 50])->exists());
+
+            $service->revert($user, $draft->id);
+            $this->assertFalse(GameMap::query()->whereKey($firstMapId)->exists());
+            $this->assertTrue(GameMap::query()->whereKey($outside->id)->exists());
+            $this->assertFalse(Door::query()->where('map_id', $outside->id)->exists());
+            $this->assertSame('010000', $source->table('maps')->where('id', $firstMapId)->value('col'));
+            Storage::disk('s3')->assertExists('img/locations/classic/parter.png');
+            Storage::disk('s3')->assertMissing('img/locations/'.$map->src);
+            Storage::disk('s3')->assertMissing($npcAsset);
+
+            $staleDraft = $service->draft($user, 'test', 'Powtórny szkic', null, [$operation]);
+            $source->table('maps')->where('id', $firstMapId)->update(['col' => '1000']);
+            try {
+                $service->apply($user, $staleDraft->id, $staleDraft->revision);
+                $this->fail('Zmienione źródło powinno unieważnić szkic.');
+            } catch (ValidationException $exception) {
+                $this->assertStringContainsString('zmienił się', $exception->getMessage());
+            }
+            $this->assertFalse(GameMap::query()->whereKey($firstMapId)->exists());
+        } finally {
+            DynamicModel::clearGlobalConnection();
+            DB::purge('bundle_source');
+        }
+    }
+
+    private function createMapBundleSource(int $firstMapId, int $secondMapId): \Illuminate\Database\Connection
+    {
+        // This fixture represents a separate source world and never points at a game database.
+        config()->set('database.connections.bundle_source', ['driver' => 'sqlite', 'database' => ':memory:']);
+        WorldTemplate::query()->create([
+            'name' => 'Źródło testowe', 'slug' => 'bundle-source', 'connection_name' => 'bundle_source',
+            'remote_database_server' => 'fixture', 'database_name' => 'fixture', 'is_active' => true,
+        ]);
+        $source = DB::connection('bundle_source');
+        $source->statement('CREATE TABLE maps (id INTEGER PRIMARY KEY, name TEXT, src TEXT, x INTEGER, y INTEGER, col TEXT, parent_map_id INTEGER, pvp INTEGER, battleground TEXT, water TEXT)');
+        $source->statement('CREATE TABLE npcs (id INTEGER PRIMARY KEY, base_npc_id INTEGER, dialog_id INTEGER, enabled INTEGER)');
+        $source->statement('CREATE TABLE base_npcs (id INTEGER PRIMARY KEY, name TEXT, src TEXT, wt INTEGER)');
+        $source->statement('CREATE TABLE npc_locations (id INTEGER PRIMARY KEY, map_id INTEGER, npc_id INTEGER, x INTEGER, y INTEGER)');
+        $source->statement('CREATE TABLE doors (id INTEGER PRIMARY KEY, map_id INTEGER, x INTEGER, y INTEGER, go_map_id INTEGER, go_x INTEGER, go_y INTEGER, min_lvl INTEGER, max_lvl INTEGER)');
+        $source->statement('CREATE TABLE hotel_rooms (id INTEGER PRIMARY KEY, door_id INTEGER)');
+        $source->table('maps')->insert([
+            ['id' => $firstMapId, 'name' => 'Parter', 'src' => 'classic/parter.png', 'x' => 2, 'y' => 2, 'col' => '010000', 'parent_map_id' => 80, 'pvp' => 0, 'battleground' => '', 'water' => ''],
+            ['id' => $secondMapId, 'name' => 'Piętro', 'src' => 'classic/pietro.png', 'x' => 2, 'y' => 2, 'col' => '0000', 'parent_map_id' => $firstMapId, 'pvp' => 0, 'battleground' => '', 'water' => ''],
+        ]);
+        $source->table('base_npcs')->insert(['id' => 17, 'name' => 'Karczmarz', 'src' => 'classic/npc.gif', 'wt' => 3]);
+        $source->table('npcs')->insert(['id' => 18, 'base_npc_id' => 17, 'enabled' => true]);
+        $source->table('npc_locations')->insert([
+            ['map_id' => $firstMapId, 'npc_id' => 18, 'x' => 1, 'y' => 1],
+            ['map_id' => $secondMapId, 'npc_id' => 18, 'x' => 1, 'y' => 1],
+        ]);
+        $source->table('doors')->insert([
+            ['id' => 1, 'map_id' => 80, 'x' => 5, 'y' => 5, 'go_map_id' => $firstMapId, 'go_x' => 0, 'go_y' => 1, 'min_lvl' => 0, 'max_lvl' => 0],
+            ['id' => 2, 'map_id' => $firstMapId, 'x' => 0, 'y' => 1, 'go_map_id' => 80, 'go_x' => 5, 'go_y' => 5, 'min_lvl' => 50, 'max_lvl' => 0],
+            ['id' => 3, 'map_id' => $firstMapId, 'x' => 0, 'y' => 0, 'go_map_id' => $secondMapId, 'go_x' => 0, 'go_y' => 0, 'min_lvl' => 0, 'max_lvl' => 0],
+            ['id' => 4, 'map_id' => $secondMapId, 'x' => 0, 'y' => 0, 'go_map_id' => $firstMapId, 'go_x' => 0, 'go_y' => 0, 'min_lvl' => 0, 'max_lvl' => 0],
+            ['id' => 5, 'map_id' => $secondMapId, 'x' => 1, 'y' => 0, 'go_map_id' => 81, 'go_x' => 1, 'go_y' => 0, 'min_lvl' => 0, 'max_lvl' => 0],
+        ]);
+
+        Storage::disk('s3')->put('img/locations/classic/parter.png', 'parter');
+        Storage::disk('s3')->put('img/locations/classic/pietro.png', 'pietro');
+        Storage::disk('s3')->put('img/npc/classic/npc.gif', 'npc bytes');
+
+        return $source;
     }
 
     public function test_map_collision_rejects_wrong_row_major_string_length(): void

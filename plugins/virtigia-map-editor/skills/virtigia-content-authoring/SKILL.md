@@ -1,6 +1,6 @@
 ---
 name: virtigia-content-authoring
-description: Create or edit Virtigia maps and collisions, BaseNPC definitions from supplied graphics, quests, dialogue graphs, directed map transitions, BaseItems, shop and loot assignments, and placed NPCs; browse visual references; or analyze Retro combat and drops through the Map Editor MCP. Use for world content, routes, graphics, attributes, builds, previewable AI commits, or rollback.
+description: Copy Virtigia map bundles across worlds, create or edit Virtigia maps and collisions, BaseNPC definitions from supplied graphics, quests, dialogue graphs, directed map transitions, BaseItems, shop and loot assignments, and placed NPCs; browse visual references; or analyze Retro combat and drops through the Map Editor MCP. Use for world content, routes, graphics, attributes, builds, previewable AI commits, or rollback.
 ---
 
 # Virtigia Content Authoring
@@ -17,11 +17,18 @@ Treat the Map Editor MCP as the source of truth. Never guess record IDs or game-
 6. For every quest, read [quest-progress.md](references/quest-progress.md). A description never implements a kill, time, or next-day transition. Before repairing an existing quest, call `get_quest`.
 7. For every non-trivial dialog, call `get_dialog_capabilities` and read [dialog-mechanics.md](references/dialog-mechanics.md). Before changing an existing dialog, also call `get_dialog_graph`. Use `patch_dialog`; a shared dialog is intentionally changed for every NPC that uses it and is not a reason to stop.
 8. For map creation or collision changes, read [map-authoring.md](references/map-authoring.md). Call `inspect_map` before changing an existing map.
-9. For BaseNPC creation or placement, read [base-npcs.md](references/base-npcs.md). A new BaseNPC always needs a graphic supplied by the user.
+9. For BaseNPC creation or placement, read [base-npcs.md](references/base-npcs.md). A newly authored BaseNPC needs a graphic supplied by the user.
 10. For every map-transition request, read [map-transitions.md](references/map-transitions.md) and call `inspect_map_transitions` for every affected map before drafting.
 11. Build operations using [change-set-schema.md](references/change-set-schema.md), then call `draft_change_set`.
 12. Show the user a compact summary of the validated draft, including map dimensions/collision changes, BaseNPC rendering mode, both transition directions and requirements, and real quest progression conditions. Call `apply_change_set` only after the user explicitly approves that draft.
 13. After applying a quest change, call `get_quest` and compare every target ID, quantity, timer and destination with the request. After a map change call `inspect_map`; after a transition change call `inspect_map_transitions` again for both maps. Report the created or changed IDs returned by the server.
+
+### Copy a map bundle across worlds
+
+1. Confirm the source and target worlds and resolve the exact source map IDs. Inspect each map and its transitions, including each existing destination-world endpoint.
+2. Draft one `copy_map_bundle` operation with the destination in `world`. In `data`, use `source_world`, `map_ids`, and explicit `map_links` for outside endpoints. Use `dialog_links` and `item_links` when copied NPCs or transitions depend on records in the destination world. See [change-set-schema.md](references/change-set-schema.md).
+3. Review `validation.map_bundle` and the warnings with the user. Confirm the copied maps, NPC tiles, entrances and exits, and any omitted links before applying the draft. Existing map and NPC graphics come from the source world.
+4. After applying, inspect the copied maps, placements, and both directions of every linked passage in the destination world.
 
 For rollback, call `list_change_sets`, identify the exact commit, and call `revert_change_set` only after confirmation. Rollback may be refused when later manual or AI edits touched the same records.
 
@@ -54,7 +61,7 @@ These tools currently support only `retro`. They construct fake characters, item
 
 ## Hard boundaries
 
-- Never invent, synthesize, or guess a map/BaseNPC graphic. Creation is allowed only when the user supplied the source PNG/JPEG/GIF accepted by [map-authoring.md](references/map-authoring.md) or [base-npcs.md](references/base-npcs.md).
+- Never invent, synthesize, or guess a map/BaseNPC graphic. For newly authored graphics use a user-supplied PNG/JPEG/GIF accepted by [map-authoring.md](references/map-authoring.md) or [base-npcs.md](references/base-npcs.md).
 - `place_npc` may use an existing record or a `base_npc_key`/`map_key` created earlier in the same commit.
 - A map transition is one direction. Never infer, edit, or delete the return direction without inspecting it and including a separate explicit operation.
 - Never delete a transition whose `hotel_room` is non-null. Preserve directional level and item requirements unless the user asked to change them.

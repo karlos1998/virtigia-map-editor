@@ -174,6 +174,25 @@ Usuwanie jest jawne przez `delete_node_ids`, `delete_option_ids` i `delete_edge_
 
 Można podać istniejące `dialog_id` zamiast `dialog_key`.
 
+## Kopiowanie pakietu map między światami
+
+W `draft_change_set` podaj świat docelowy jako `world` i umieść poniższą operację samodzielnie w `operations`.
+
+```json
+{
+  "type": "copy_map_bundle",
+  "data": {
+    "source_world": "classic",
+    "map_ids": [829, 830, 831, 832, 841, 983],
+    "map_links": [{"source_id": 574, "target_id": 574}]
+  }
+}
+```
+
+Identyfikatory nowych map pozostają takie jak w źródle i muszą być wolne w świecie docelowym. Kopia obejmuje grafiki, kolizje, ustawienia map, BaseNPC, rozmieszczenie NPC i przejścia wewnętrzne. Każde istniejące zewnętrzne połączenie wymaga jawnego wpisu w `map_links`. Serwer odczytuje osobno oba kierunki i zachowuje ich pola. Nadmiarowe końcowe `00` po pełnej siatce kolizji zostaje usunięte z kopii.
+
+Jeśli NPC ma przypisany dialog lub przejście wymaga przedmiotu, użyj odpowiednio `dialog_links` albo `item_links` z parami `source_id` i `target_id`. Te pola wskazują istniejące rekordy docelowe. Powiązania hotelowe wymagają osobnego przygotowania. Loot, ataki specjalne, gatunki, tagi i inne zależności świata nie są kopiowane. Sprawdź listę przejść, pozycje NPC i ostrzeżenia w zwalidowanym szkicu, a po zatwierdzeniu zweryfikuj dane w świecie docelowym.
+
 ## Nowa mapa i kolizje
 
 Pełne zasady grafiki, kolejności bitów i wzór indeksu są w [map-authoring.md](map-authoring.md).

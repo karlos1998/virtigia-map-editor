@@ -11,7 +11,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 
-#[Description('Validate and save a previewable Virtigia content change set. This never changes game-world data. Supports map creation and collisions, BaseNPC creation from supplied graphics, directed transitions, quests, dialogs, placed NPCs, BaseItems including clones with new outfit uploads, shops and loot. In profession nodes set each option label to its exact enum code (w, p, m, b, t, h), once per code.')]
+#[Description('Validate and save a previewable Virtigia content change set. This never changes game-world data. Supports copy_map_bundle for cross-world map, asset, NPC and transition copying, map creation and collisions, BaseNPC creation from supplied graphics, directed transitions, quests, dialogs, placed NPCs, BaseItems including clones with new outfit uploads, shops and loot. In profession nodes set each option label to its exact enum code (w, p, m, b, t, h), once per code.')]
 class DraftChangeSetTool extends VirtigiaTool
 {
     protected string $name = 'draft_change_set';
@@ -77,6 +77,7 @@ class DraftChangeSetTool extends VirtigiaTool
                         'attach_item_to_shop',
                         'attach_item_to_base_npc_loot',
                         'create_map',
+                        'copy_map_bundle',
                         'update_map_collisions',
                         'create_base_npc',
                         'create_map_transition',
@@ -180,6 +181,26 @@ class DraftChangeSetTool extends VirtigiaTool
                         'guaranteed_loot' => $schema->boolean(),
                         'min_respawn_time' => $schema->integer()->min(0)->nullable(),
                         'max_respawn_time' => $schema->integer()->min(0)->nullable(),
+                        'source_world' => $schema->string()->description('Source world slug for copy_map_bundle. The top-level world is the destination.'),
+                        'map_ids' => $schema->array()->items($schema->integer()->min(1))->description('Explicit source map IDs to copy as one bundle, retaining their IDs.'),
+                        'map_links' => $schema->array()
+                            ->items($schema->object([
+                                'source_id' => $schema->integer()->min(1)->required(),
+                                'target_id' => $schema->integer()->min(1)->required(),
+                            ]))
+                            ->description('Map existing external endpoints, e.g. Nithal. Only mapped external transitions are included.'),
+                        'dialog_links' => $schema->array()
+                            ->items($schema->object([
+                                'source_id' => $schema->integer()->min(1)->required(),
+                                'target_id' => $schema->integer()->min(1)->required(),
+                            ]))
+                            ->description('Map source NPC dialogs to existing target dialogs.'),
+                        'item_links' => $schema->array()
+                            ->items($schema->object([
+                                'source_id' => $schema->integer()->min(1)->required(),
+                                'target_id' => $schema->integer()->min(1)->required(),
+                            ]))
+                            ->description('Map source transition key items to existing target items.'),
                         'source_map_id' => $schema->integer()->min(1),
                         'source_x' => $schema->integer()->min(0),
                         'source_y' => $schema->integer()->min(0),
