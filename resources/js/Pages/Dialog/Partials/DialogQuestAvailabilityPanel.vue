@@ -11,6 +11,7 @@ import type {
 const props = defineProps<{
     availability: DialogQuestAvailability;
     rules: { label: string; value: string }[];
+    professionLabels: Record<string, string>;
 }>();
 
 const describedQuests = computed(() => props.availability.quests.map(quest => ({
@@ -19,14 +20,6 @@ const describedQuests = computed(() => props.availability.quests.map(quest => ({
 })));
 
 const ruleLabels = computed(() => Object.fromEntries(props.rules.map(rule => [rule.value, rule.label])));
-const professionLabels: Record<string, string> = {
-    w: 'Wojownik',
-    p: 'Paladyn',
-    m: 'Mag',
-    b: 'Tancerz ostrzy',
-    t: 'Tropiciel',
-    h: 'Łowca',
-};
 const compilerErrors: Record<string, string> = {
     graph_size: 'Drzewo dialogu przekracza limit analizy.',
     path_count: 'Dialog ma za dużo ścieżek do rozpoczęcia questów.',
@@ -70,7 +63,7 @@ function describeCheck(check: QuestMarkerRuleCheck): string[] {
 function describeCondition(condition: QuestMarkerCondition): string[] {
     const labels = describeCheck(condition.check);
     if (condition.profession) {
-        labels.unshift(`Profesja: ${professionLabels[condition.profession] ?? condition.profession}`);
+        labels.unshift(`Profesja: ${props.professionLabels[condition.profession] ?? condition.profession}`);
     }
     if (condition.optionId !== undefined) {
         labels.push(`Opcja dialogu #${condition.optionId} jest poza okresem odnowienia`);

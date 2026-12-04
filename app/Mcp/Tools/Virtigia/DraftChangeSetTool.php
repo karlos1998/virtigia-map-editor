@@ -11,7 +11,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 
-#[Description('Validate and save a previewable Virtigia content change set. This never changes game-world data. Supports map creation and collisions, BaseNPC creation from supplied graphics, directed transitions, quests, dialogs, placed NPCs, BaseItems including clones with new outfit uploads, shops and loot.')]
+#[Description('Validate and save a previewable Virtigia content change set. This never changes game-world data. Supports map creation and collisions, BaseNPC creation from supplied graphics, directed transitions, quests, dialogs, placed NPCs, BaseItems including clones with new outfit uploads, shops and loot. In profession nodes set each option label to its exact enum code (w, p, m, b, t, h), once per code.')]
 class DraftChangeSetTool extends VirtigiaTool
 {
     protected string $name = 'draft_change_set';

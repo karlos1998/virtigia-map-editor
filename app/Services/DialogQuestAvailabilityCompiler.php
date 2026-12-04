@@ -10,7 +10,7 @@ class DialogQuestAvailabilityCompiler
 {
     public const FORMAT_VERSION = 3;
 
-    public const REVISION = 2;
+    public const REVISION = 3;
 
     private const TERMINATING_ACTIONS = [
         'BATTLE', 'KILL_AND_LOOT', 'KILL', 'SHOW_MAIL', 'SHOW_AUCTIONS',
@@ -190,8 +190,7 @@ class DialogQuestAvailabilityCompiler
         $remainingProfessions = array_fill_keys(Profession::valuesToList(), true);
 
         foreach ($options as $option) {
-            $label = strtolower(trim($option->label ?? '', "\x00..\x20"));
-            $profession = $label[0] ?? '';
+            $profession = (string) $option->label;
             if (! isset($remainingProfessions[$profession])) {
                 continue;
             }

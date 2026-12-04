@@ -188,14 +188,16 @@ class DialogQuestAvailabilityTest extends TestCase
 
         $this->edge(1, 12, sourceNode: 11);
         DB::table('dialog_node_options')->insert([
-            ['id' => 20, 'node_id' => 12, 'label' => ' W - Wojownik ', 'rules' => '{"level":{"value":99}}'],
-            ['id' => 21, 'node_id' => 12, 'label' => 'w - druga opcja', 'rules' => null],
-            ['id' => 22, 'node_id' => 12, 'label' => 'm - Mag', 'rules' => null],
+            ['id' => 20, 'node_id' => 12, 'label' => 'w', 'rules' => '{"level":{"value":99}}'],
+            ['id' => 21, 'node_id' => 12, 'label' => 'w', 'rules' => null],
+            ['id' => 22, 'node_id' => 12, 'label' => 'm', 'rules' => null],
+            ['id' => 23, 'node_id' => 12, 'label' => 'p - Paladyn', 'rules' => null],
         ]);
         $this->edge(1, 14, sourceOption: 20, rules: ['level' => ['value' => 10]]);
         $this->edge(1, 13, sourceOption: 20, rules: ['level' => ['value' => 30], 'gold' => ['value' => 1]]);
         $this->edge(1, 15, sourceOption: 21);
         $this->edge(1, 15, sourceOption: 22);
+        $this->edge(1, 15, sourceOption: 23);
 
         $service = app(DialogQuestAvailabilityService::class);
         $this->assertSame(1, $service->refresh($this->connection));
@@ -209,7 +211,7 @@ class DialogQuestAvailabilityTest extends TestCase
         $this->assertSame('m', $paths[101][0]['profession']);
         $this->assertSame(0, $service->refresh($this->connection));
 
-        DB::table('dialog_node_options')->where('id', 20)->update(['label' => 'p - Paladyn']);
+        DB::table('dialog_node_options')->where('id', 20)->update(['label' => 'p']);
         $this->assertSame(1, $service->refresh($this->connection));
         $this->assertEqualsCanonicalizing(['w', 'm', 'p'], array_map(fn (array $path): string => $path['conditions'][0]['profession'], $this->requirements(1)));
     }

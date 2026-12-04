@@ -823,6 +823,14 @@ class AiChangeSetService
             $this->validateDialogRewardBinding($node['additional_actions'] ?? null, "{$prefix}: węzeł [{$nodeKey}]", $errors);
             $this->validateDialogEffects($node['action_data']['effects'] ?? null, ($node['type'] ?? 'special') === 'special', "{$prefix}: węzeł [{$nodeKey}]", $errors);
 
+            if (($node['type'] ?? null) === 'profession') {
+                $this->validateProfessionLabels(
+                    array_map(fn (array $option): mixed => $option['label'] ?? null, $node['options'] ?? []),
+                    "{$prefix}: węzeł [{$nodeKey}]",
+                    $errors,
+                );
+            }
+
             foreach ($node['options'] ?? [] as $optionIndex => $option) {
                 $this->validateDialogRewardBinding($option['additional_actions'] ?? null, "{$prefix}: opcja ".($optionIndex + 1), $errors);
                 $optionKey = $option['key'] ?? null;
@@ -871,11 +879,22 @@ class AiChangeSetService
         $optionKeys = [];
         $dialogNodeTypes = $dialog->nodes()->pluck('type', 'id');
         $dialogNodeIds = $dialogNodeTypes->keys()->map(fn ($id): int => (int) $id)->all();
-        $dialogOptionIds = DialogNodeOption::query()
+        $storedOptions = DialogNodeOption::query()
             ->whereIn('node_id', $dialogNodeIds)
-            ->pluck('id')
-            ->map(fn ($id): int => (int) $id)
-            ->all();
+            ->get(['id', 'node_id', 'label'])
+            ->keyBy('id');
+        $dialogOptionIds = $storedOptions->keys()->map(fn ($id): int => (int) $id)->all();
+        $removedNodes = array_map('intval', $data['delete_node_ids'] ?? []);
+        $removedOptions = array_map('intval', $data['delete_option_ids'] ?? []);
+        $remainingLabels = $storedOptions->except($removedOptions)->groupBy('node_id')
+            ->map(fn ($options): array => $options->pluck('label', 'id')->all());
+        $professionEdits = [];
+        foreach ($storedOptions->only($removedOptions) as $option) {
+            $nodeId = (int) $option->node_id;
+            if ($dialogNodeTypes->get($nodeId) === 'profession' && ! in_array($nodeId, $removedNodes, true)) {
+                $professionEdits[$nodeId] = $remainingLabels->get($nodeId, []);
+            }
+        }
         $dialogEdgeIds = $dialog->edges()->pluck('id')->map(fn ($id): int => (int) $id)->all();
 
         foreach ($data['nodes'] ?? [] as $nodeIndex => $node) {
@@ -897,6 +916,22 @@ class AiChangeSetService
             $nodeType = $node['type'] ?? ($nodeId === null ? 'special' : $dialogNodeTypes->get($nodeId));
             $this->validateDialogEffects($node['action_data']['effects'] ?? null, $nodeType === 'special', "{$prefix}: węzeł ".($nodeIndex + 1), $errors);
 
+            if ($nodeType === 'profession' && ($nodeId === null || isset($node['type']) || ! empty($node['options']))) {
+                $nodeRef = $nodeId ?? $nodeKey;
+                $professionEdits[$nodeRef] ??= $remainingLabels->get($nodeId, []);
+                foreach ($node['options'] ?? [] as $option) {
+                    if (isset($option['id'])) {
+                        if (array_key_exists('label', $option)) {
+                            $professionEdits[$nodeRef][(int) $option['id']] = $option['label'];
+                        }
+                    } else {
+                        $professionEdits[$nodeRef]['new:'.($option['key'] ?? count($professionEdits[$nodeRef]))] = $option['label'] ?? null;
+                    }
+                }
+            } elseif ($nodeId !== null && $nodeType !== 'profession') {
+                unset($professionEdits[$nodeId]);
+            }
+
             if (is_string($nodeKey)) {
                 if (in_array($nodeKey, $nodeKeys, true)) {
                     $errors[] = "{$prefix}: key węzła [{$nodeKey}] występuje więcej niż raz.";
@@ -915,8 +950,9 @@ class AiChangeSetService
                     continue;
                 }
 
-                if ($optionId !== null && ! in_array($optionId, $dialogOptionIds, true)) {
-                    $errors[] = "{$prefix}: opcja [{$optionId}] nie należy do tego dialogu.";
+                if ($optionId !== null && ($nodeId === null || (int) $storedOptions->get($optionId)?->node_id !== $nodeId
+                    || in_array($optionId, $removedOptions, true))) {
+                    $errors[] = "{$prefix}: opcja [{$optionId}] nie należy do tego węzła albo jest usuwana.";
                 }
 
                 if ($optionId === null && (! is_string($option['label'] ?? null) || trim($option['label']) === '')) {
@@ -931,6 +967,10 @@ class AiChangeSetService
                     $optionKeys[] = $compoundKey;
                 }
             }
+        }
+
+        foreach ($professionEdits as $nodeRef => $labels) {
+            $this->validateProfessionLabels($labels, "{$prefix}: węzeł [{$nodeRef}]", $errors);
         }
 
         foreach ($data['edges'] ?? [] as $edgeIndex => $edge) {
@@ -976,6 +1016,18 @@ class AiChangeSetService
             && ($data['delete_node_ids'] ?? []) === [] && ($data['delete_option_ids'] ?? []) === []
             && ($data['delete_edge_ids'] ?? []) === [] && ! array_key_exists('name', $data)) {
             $errors[] = "{$prefix}: patch dialogu nie zawiera żadnych zmian.";
+        }
+    }
+
+    /** @param  list<string>  $errors */
+    private function validateProfessionLabels(array $labels, string $prefix, array &$errors): void
+    {
+        $codes = Profession::valuesToList();
+        $labels = array_values($labels);
+        if (count($labels) !== count($codes)
+            || array_filter($labels, fn (mixed $label): bool => in_array($label, $codes, true)) !== $labels
+            || count(array_unique($labels)) !== count($codes)) {
+            $errors[] = "{$prefix}: węzeł profesji wymaga po jednej opcji z dokładną etykietą: ".implode(', ', $codes).'.';
         }
     }
 

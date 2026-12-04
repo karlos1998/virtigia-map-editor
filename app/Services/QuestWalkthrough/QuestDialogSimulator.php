@@ -376,7 +376,7 @@ class QuestDialogSimulator
         $seen = [];
 
         foreach ($options as $option) {
-            $code = strtolower(substr(trim((string) $option['label']), 0, 1));
+            $code = (string) $option['label'];
             $profession = Profession::tryFrom($code);
             if ($profession === null || isset($seen[$code]) || ($this->profession !== null && $this->profession !== $profession)) {
                 continue;

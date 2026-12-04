@@ -13,7 +13,7 @@ use App\Enums\Profession;
 class QuestWalkthroughGenerator
 {
     /** Bump whenever the output shape or interpretation changes; forces regeneration. */
-    public const VERSION = 5;
+    public const VERSION = 6;
 
     /** Public readers can consume the additive profession metadata in the existing format. */
     private const FORMAT_VERSION = 3;

@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use App\Enums\DialogNodeOptionAdditionalAction;
+use App\Enums\Profession;
 use App\Rules\DialogAnswerTimeout;
 use App\Rules\DialogCounterReferences;
 use App\Rules\DialogNodeAdditionalActionsValidator;
@@ -21,6 +22,8 @@ class StoreDialogNodeFromJsonRequest extends FormRequest
 
     public function rules(): array
     {
+        $professionNode = $this->input('node.type') === 'profession';
+
         return [
             ...DialogNodeEffectRules::for('node.action_data.effects', $this->input('node.type') === 'special'),
             'node.action_data.answerTimeout' => ['nullable', new DialogAnswerTimeout(
@@ -50,7 +53,7 @@ class StoreDialogNodeFromJsonRequest extends FormRequest
             'node.action_data.focus.mapId' => ['nullable', 'integer'],
             'node.action_data.focus.x' => ['nullable', 'required_if:node.action_data.focus.type,npc,coordinates', 'integer'],
             'node.action_data.focus.y' => ['nullable', 'required_if:node.action_data.focus.type,npc,coordinates', 'integer'],
-            'options' => [
+            'options' => $professionNode ? ['required', 'array', 'size:'.count(Profession::cases())] : [
                 'nullable',
                 'array',
                 function (string $attribute, mixed $value, Closure $fail): void {
@@ -62,7 +65,9 @@ class StoreDialogNodeFromJsonRequest extends FormRequest
                 },
             ],
             'options.*' => ['required', 'array'],
-            'options.*.label' => ['required', 'string', 'min:3', 'max:1000'],
+            'options.*.label' => $professionNode
+                ? ['required', 'string', 'distinct:strict', new Enum(Profession::class)]
+                : ['required', 'string', 'min:3', 'max:1000'],
             'options.*.additional_action' => ['nullable', new Enum(DialogNodeOptionAdditionalAction::class)],
             'options.*.additional_actions' => ['nullable', 'array', new DialogNodeAdditionalActionsValidator],
             'options.*.cooldown' => ['nullable', 'integer', 'min:1'],

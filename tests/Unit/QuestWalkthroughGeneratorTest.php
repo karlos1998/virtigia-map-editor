@@ -61,12 +61,12 @@ class QuestWalkthroughGeneratorTest extends TestCase
         $this->start(100, $profession, ['questStep' => ['value' => 's-10']]);
 
         foreach ([
-            'w - Wojownik' => 902,
-            'p - Paladyn' => 903,
-            'm - Mag' => 903,
-            'b - Tancerz Ostrzy' => 902,
-            't - Tropiciel' => 903,
-            'h - Łowca' => 902,
+            'w' => 902,
+            'p' => 903,
+            'm' => 903,
+            'b' => 902,
+            't' => 903,
+            'h' => 902,
         ] as $label => $itemId) {
             $reward = $this->special(100, 'Nagroda za księgę.', []);
             $this->edge($this->option($profession, $label), $reward);

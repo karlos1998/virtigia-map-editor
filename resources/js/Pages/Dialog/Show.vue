@@ -47,6 +47,7 @@ const props = defineProps<{
     focusNpcs: NpcWithLocationsResource[],
     quests: SimpleQuestResource[],
     questAvailability: DialogQuestAvailability,
+    professionLabels: Record<string, string>,
     logs: AdvanceTableResponse<any>,
     dialogNodeOptionAdditionalActionsList: any[],
     availableRules: any[],
@@ -884,6 +885,7 @@ const items = ref([
     }
   ]
 }</pre>
+                            <p>W węźle profesji podaj po jednej opcji z kodem <code>w</code>, <code>p</code>, <code>m</code>, <code>b</code>, <code>t</code> i <code>h</code> w polu <code>label</code>.</p>
                         </div>
                         <div class="flex flex-col gap-1">
                             <div class="font-semibold">Dostępne `node.additional_actions` i `options[].additional_actions`</div>
@@ -1028,7 +1030,7 @@ const items = ref([
                                 <RandomizerNode v-bind="randomizerNodeProps" />
                             </template>
                             <template #node-profession="professionNodeProps">
-                                <ProfessionNode v-bind="professionNodeProps" />
+                                <ProfessionNode v-bind="professionNodeProps" :profession-labels="props.professionLabels" />
                             </template>
                             <template #node-minigame="minigameNodeProps">
                                 <MinigameNode v-bind="minigameNodeProps" />
@@ -1172,7 +1174,7 @@ const items = ref([
                 </TabPanel>
 
                 <TabPanel value="quest-marker" class="dialog-scroll-panel">
-                    <DialogQuestAvailabilityPanel :availability="props.questAvailability" :rules="props.availableRules" />
+                    <DialogQuestAvailabilityPanel :availability="props.questAvailability" :rules="props.availableRules" :profession-labels="props.professionLabels" />
                 </TabPanel>
 
                 <TabPanel value="history" class="dialog-scroll-panel">

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Enums\DialogNodeAdditionalAction;
 use App\Enums\DialogNodeOptionAdditionalAction;
 use App\Enums\DialogNodeOptionRule;
+use App\Enums\Profession;
 use App\Http\Requests\AssignHotelToDialogNodeRequest;
 use App\Http\Requests\AssignShopToDialogNodeRequest;
 use App\Http\Requests\MoveDialogNodeRequest;
@@ -151,6 +152,7 @@ class DialogController extends Controller
             'focusNpcs' => NpcResource::collection($focusNpcs),
             'quests' => SimpleQuestResource::collection($dialog->getRelatedQuests()),
             'questAvailability' => fn (): array => $questAvailability->inspect($dialog->getConnection(), $dialog->id),
+            'professionLabels' => array_column(Profession::toDropdownList(), 'label', 'value'),
             'logs' => $this->dialogActivityLogService->getForDialog($dialog),
             'dialogNodeOptionAdditionalActionsList' => DialogNodeOptionAdditionalAction::toDropdownList(),
             'availableRules' => DialogNodeOptionRule::list(),

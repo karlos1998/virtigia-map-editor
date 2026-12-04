@@ -817,6 +817,7 @@ class VirtigiaContentServerTest extends TestCase
         $this->assertSame('current character name', $capabilities['text_runtime']['placeholders']['#nick']);
         $this->assertStringContainsString('the engine replaces this', $capabilities['text_runtime']['placeholders']['[[counter:ID]]']);
         $this->assertSame('source-success', array_key_first($capabilities['node_types']['minigame']['outputs']));
+        $this->assertSame(['w', 'p', 'm', 'b', 't', 'h'], $capabilities['node_types']['profession']['option_label_values']);
         $this->assertSame('npc', $capabilities['camera_focus']['npc']['type']);
         $this->assertSame('parallel array of quantities, each 1-1000', $capabilities['rules']['items']['value2']);
         $this->assertSame('existing DialogCounter ID', $capabilities['rules']['dialogCounter']['value']);
@@ -824,6 +825,54 @@ class VirtigiaContentServerTest extends TestCase
         $this->assertSame('start combat with the interacted NPC', $capabilities['option_additional_action']['values']['BATTLE']);
         $this->assertContains('directed map transitions with coordinates, level ranges and required BaseItems', $capabilities['supported_authoring']);
         $this->assertContains('hotels/rooms, dialog counters and seasonal-event creation', $capabilities['not_exposed_for_ai_writes']);
+    }
+
+    public function test_mcp_requires_exact_unique_profession_codes_for_dialog_creation_and_patching(): void
+    {
+        app(McpWorldService::class)->use('test');
+
+        try {
+            $codes = ['w', 'p', 'm', 'b', 't', 'h'];
+            $options = array_map(fn (string $code): array => ['key' => $code, 'label' => $code], $codes);
+            $create = [
+                'type' => 'create_dialog',
+                'key' => 'dialog',
+                'data' => ['name' => 'Nagrody', 'nodes' => [['type' => 'profession', 'key' => 'route', 'options' => $options]]],
+            ];
+            $service = app(AiChangeSetService::class);
+            $this->assertTrue($service->validateOperations([$create])['valid']);
+
+            $dialog = Dialog::query()->create(['name' => 'Nagrody']);
+            $node = $dialog->nodes()->create(['type' => 'profession', 'position' => ['x' => 0, 'y' => 0]]);
+            foreach ($codes as $index => $code) {
+                $node->options()->create(['label' => $code, 'order' => $index]);
+            }
+            $hunterId = $node->options()->where('label', 'h')->value('id');
+            $patch = [
+                'type' => 'patch_dialog',
+                'dialog_id' => $dialog->id,
+                'data' => ['nodes' => [['id' => $node->id, 'options' => [['id' => $hunterId, 'label' => 'h']]]]],
+            ];
+            $this->assertTrue($service->validateOperations([$patch])['valid']);
+
+            foreach (['Łowca', 'h - Łowca', 'H', 't'] as $invalidLabel) {
+                $create['data']['nodes'][0]['options'][5]['label'] = $invalidLabel;
+                $patch['data']['nodes'][0]['options'][0]['label'] = $invalidLabel;
+                foreach ([$create, $patch] as $operation) {
+                    $validation = $service->validateOperations([$operation]);
+                    $this->assertFalse($validation['valid']);
+                    $this->assertStringContainsString('dokładną etykietą: w, p, m, b, t, h', implode(' ', $validation['errors']));
+                }
+            }
+
+            $this->assertFalse($service->validateOperations([[
+                'type' => 'patch_dialog',
+                'dialog_id' => $dialog->id,
+                'data' => ['delete_option_ids' => [$hunterId]],
+            ]])['valid']);
+        } finally {
+            DynamicModel::clearGlobalConnection();
+        }
     }
 
     public function test_dialog_counter_references_are_validated_for_graph_creation_and_patching(): void

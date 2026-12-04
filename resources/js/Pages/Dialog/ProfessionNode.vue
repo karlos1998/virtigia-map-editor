@@ -7,7 +7,7 @@ import { DialogOptionResource } from '@/Resources/DialogOption.resource';
 const props = defineProps<NodeProps<{
     dialog_id: number
     options: Array<DialogOptionResource>
-}>>();
+}> & { professionLabels: Record<string, string> }>();
 
 const options = ref(props.data.options ?? []);
 const { edges, removeEdges, connectionLookup } = useVueFlow();
@@ -48,7 +48,7 @@ watch(connectionLookup, (value: ConnectionLookup) => {
                 class="option flex items-center gap-2"
                 :class="{ exit: !handleHasConnections[`source-${option.id}`] }"
             >
-                <span class="option-label grow">{{ option.label }}</span>
+                <span class="option-label grow">{{ professionLabels[option.label] ?? option.label }}</span>
                 <Handle
                     v-tooltip.top="'Drag to connect to dialog, right click to remove connections'"
                     :id="`source-${option.id}`"

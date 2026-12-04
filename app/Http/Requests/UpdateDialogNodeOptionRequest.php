@@ -3,8 +3,10 @@
 namespace App\Http\Requests;
 
 use App\Enums\DialogNodeOptionAdditionalAction;
+use App\Enums\Profession;
 use App\Rules\DialogNodeAdditionalActionsValidator;
 use App\Rules\DialogOptionRuleValidator;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Enum;
 
 class UpdateDialogNodeOptionRequest extends CurrentWorldRequest
@@ -25,7 +27,11 @@ class UpdateDialogNodeOptionRequest extends CurrentWorldRequest
     public function rules(): array
     {
         return [
-            'label' => [
+            'label' => $this->route('dialogNode')?->type === 'profession' ? [
+                'required',
+                new Enum(Profession::class),
+                Rule::in([$this->route('dialogNodeOption')?->label]),
+            ] : [
                 'required',
                 'min:3',
                 'max:1000',

@@ -601,10 +601,11 @@ class GameContentSearchService
                 ],
                 'profession' => [
                     'purpose' => 'Routes by the player profession.',
+                    'option_label_values' => Profession::valuesToList(),
                     'options' => collect(Profession::cases())->mapWithKeys(fn (Profession $profession): array => [
                         $profession->value => $profession->description(),
                     ])->all(),
-                    'requirements' => 'Provide exactly one option per profession, preferably keyed w, p, m, b, t and h. Each option may have at most one outgoing edge.',
+                    'requirements' => 'For a new profession node provide exactly six options. Set each option label to one exact enum code: w, p, m, b, t or h. Use each code once. Example: {"key":"h","label":"h"}. Each option may have at most one outgoing edge.',
                 ],
                 'minigame' => [
                     'purpose' => 'Starts a minigame and branches on its result.',

@@ -46,9 +46,8 @@ class DialogService extends BaseService
 
         if (($data['type'] ?? 'special') === 'profession') {
             foreach (Profession::cases() as $profession) {
-                $description = $profession->description();
                 $node->options()->create([
-                    'label' => $profession->value.' - '.$description,
+                    'label' => $profession->value,
                 ]);
             }
         }
@@ -203,6 +202,12 @@ class DialogService extends BaseService
 
     public function addOption(DialogNode $dialogNode)
     {
+        if ($dialogNode->type === 'profession') {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'label' => 'Węzeł profesji ma stały zestaw opcji.',
+            ]);
+        }
+
         $maxOrder = $dialogNode->options()->max('order');
         $newOrder = is_null($maxOrder) ? 0 : $maxOrder + 1;
 
@@ -291,9 +296,13 @@ class DialogService extends BaseService
 
     public function updateOption(Dialog $dialog, DialogNode $dialogNode, DialogNodeOption $dialogNodeOption, mixed $validated): DialogNodeOption
     {
+        if (! $dialogNode->dialog()->is($dialog) || ! $dialogNodeOption->node()->is($dialogNode)) {
+            abort(404);
+        }
+
         $dialogNodeOption->update($validated);
 
-        $edgesData = $validated['edges'];
+        $edgesData = $validated['edges'] ?? [];
         //        dump($edgesData, $dialogNodeOption->edges->pluck('id'));
         foreach ($edgesData as $edgeData) {
             $foundEdge = $dialogNodeOption->edges->where('id', $edgeData['edge_id'])->first();
@@ -312,6 +321,12 @@ class DialogService extends BaseService
         if (! $dialogNodeOption->node()->is($dialogNode)) {
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'message' => 'Błąd niespodzianka :)',
+            ]);
+        }
+
+        if ($dialogNode->type === 'profession') {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'label' => 'Węzeł profesji ma stały zestaw opcji. Możesz usunąć połączenie wyjścia.',
             ]);
         }
 

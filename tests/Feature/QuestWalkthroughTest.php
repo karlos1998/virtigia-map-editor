@@ -165,6 +165,76 @@ class QuestWalkthroughTest extends TestCase
         $this->assertSame(20, collect($graph->edges)->keyBy('id')[3]->rules->level->value);
     }
 
+    public function test_profession_nodes_created_and_imported_in_the_editor_store_codes(): void
+    {
+        $codes = ['w', 'p', 'm', 'b', 't', 'h'];
+        $node = ['type' => 'profession', 'position' => ['x' => 80, 'y' => 120]];
+        $created = $this->postJson(route('dialogs.nodes.store', 5), $node)
+            ->assertOk()->json('node');
+        $this->assertSame($codes, array_column($created['data']['options'], 'label'));
+
+        $options = array_map(fn (string $code): array => ['label' => $code], $codes);
+        $this->postJson(route('dialogs.nodes.import-json', 5), ['node' => $node, 'options' => $options])
+            ->assertOk()->assertJsonPath('node.data.options.5.label', 'h');
+
+        $options[5]['label'] = 'h - Łowca';
+        $this->postJson(route('dialogs.nodes.import-json', 5), ['node' => $node, 'options' => $options])
+            ->assertUnprocessable()->assertJsonValidationErrors('options.5.label');
+        $options[5]['label'] = 't';
+        $this->postJson(route('dialogs.nodes.import-json', 5), ['node' => $node, 'options' => $options])
+            ->assertUnprocessable()->assertJsonValidationErrors('options.5.label');
+
+        $route = ['dialog' => 5, 'dialogNode' => $created['id'], 'dialogNodeOption' => $created['data']['options'][0]['id']];
+        $this->patchJson(route('dialogs.nodes.options.update', $route), ['label' => 'p'])
+            ->assertUnprocessable()->assertJsonValidationErrors('label');
+        $this->patchJson(route('dialogs.nodes.options.update', [...$route, 'dialogNode' => 3]), ['label' => 'Łowca'])
+            ->assertNotFound();
+        $this->postJson(route('dialogs.nodes.options.store', $route))->assertUnprocessable();
+        $this->deleteJson(route('dialogs.nodes.options.destroy', $route))->assertUnprocessable();
+    }
+
+    public function test_profession_migration_preserves_edges_and_option_metadata(): void
+    {
+        DB::table('dialog_nodes')->where('id', 3)->update(['type' => 'profession']);
+        DB::table('dialog_node_options')->where('id', 2)->update(['label' => '  W - Wojownik ']);
+        DB::table('dialog_node_options')->where('id', 3)->update(['label' => 'Tancerz Ostrzy']);
+        DB::table('dialog_node_options')->insert([
+            ['id' => 41, 'node_id' => 3, 'label' => 'Łowca', 'order' => 2],
+            ['id' => 42, 'node_id' => 3, 'label' => 'Tropiciel', 'order' => 3],
+            ['id' => 43, 'node_id' => 3, 'label' => 'p', 'order' => 4],
+            ['id' => 44, 'node_id' => 3, 'label' => 'm - Mag', 'order' => 5],
+        ]);
+        DB::table('dialog_node_options')->where('id', 1)->update(['label' => 'Wojownik']);
+        $original = (array) DB::table('dialog_node_options')->find(2);
+        $edges = DB::table('dialog_edges')->orderBy('id')->get()->toJson();
+
+        $migration = require database_path('migrations/remote/2026_12_04_120000_normalize_dialog_profession_option_codes.php');
+        $migration->up();
+        $migration->up();
+
+        $this->assertSame(['w', 'b', 'h', 't', 'p', 'm'], DB::table('dialog_node_options')->where('node_id', 3)->orderBy('order')->pluck('label')->all());
+        $this->assertSame([...$original, 'label' => 'w'], (array) DB::table('dialog_node_options')->find(2));
+        $this->assertSame('Wojownik', DB::table('dialog_node_options')->find(1)->label);
+        $this->assertSame($edges, DB::table('dialog_edges')->orderBy('id')->get()->toJson());
+    }
+
+    public function test_profession_migration_rolls_back_if_two_options_resolve_to_one_code(): void
+    {
+        DB::table('dialog_nodes')->where('id', 3)->update(['type' => 'profession']);
+        DB::table('dialog_node_options')->where('id', 2)->update(['label' => 'Tancerz Ostrzy']);
+        DB::table('dialog_node_options')->where('id', 3)->update(['label' => 'b - Tancerz Ostrzy']);
+        $migration = require database_path('migrations/remote/2026_12_04_120000_normalize_dialog_profession_option_codes.php');
+
+        try {
+            $migration->up();
+            $this->fail('Migracja powinna zgłosić konflikt opcji.');
+        } catch (\RuntimeException $exception) {
+            $this->assertStringContainsString('opcje #2 i #3 mają ten sam kod b', $exception->getMessage());
+        }
+
+        $this->assertSame('Tancerz Ostrzy', DB::table('dialog_node_options')->find(2)->label);
+    }
+
     private function seedQuest(): void
     {
         $now = now();
@@ -238,6 +308,7 @@ class QuestWalkthroughTest extends TestCase
         $timestamped('dialogs', fn (Blueprint $t) => $t->string('name')->nullable());
         $timestamped('dialog_nodes', function (Blueprint $t): void {
             $t->string('type');
+            $t->json('position')->nullable();
             $t->text('content')->nullable();
             $t->unsignedBigInteger('source_dialog_id');
             $t->json('action_data')->nullable();
@@ -252,6 +323,7 @@ class QuestWalkthroughTest extends TestCase
             $t->json('rules')->nullable();
             $t->string('additional_action')->nullable();
             $t->json('additional_actions')->nullable();
+            $t->integer('cooldown')->nullable();
         });
         $timestamped('dialog_edges', function (Blueprint $t): void {
             $t->unsignedBigInteger('source_dialog_id');
