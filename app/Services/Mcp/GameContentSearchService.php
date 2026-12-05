@@ -662,6 +662,11 @@ class GameContentSearchService
                         'bindings' => 'Optional parallel array, one mode per item: none, boundToOwner, permanentlyBounded. Omission preserves existing BaseItem binding behavior.',
                     ],
                     'addGold' => ['value' => 'number'],
+                    'addStamina' => [
+                        'value' => 'integer minutes, 1-1440',
+                        'value2' => 'optional cooldown in seconds, 0-31536000; default 0',
+                        'cooldown_scope' => 'Shared by all addStamina dialog actions for this character. Atomic grant; repeated claims fail while the cooldown is active.',
+                    ],
                     'addHonorPoints' => ['value' => 'number'],
                     'addExp' => ['value' => 'number'],
                     'addExpPercent' => ['value' => '0-100, max two decimal places'],

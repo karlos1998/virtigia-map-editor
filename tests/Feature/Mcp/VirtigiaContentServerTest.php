@@ -241,6 +241,41 @@ class VirtigiaContentServerTest extends TestCase
         }
     }
 
+    public function test_stamina_actions_are_validated_in_dialog_nodes_and_options(): void
+    {
+        app(McpWorldService::class)->use('test');
+
+        try {
+            $service = app(AiChangeSetService::class);
+            $dialog = Dialog::query()->create(['name' => 'Dzwonek']);
+            foreach (['create_dialog', 'patch_dialog'] as $type) {
+                foreach (['node', 'option'] as $location) {
+                    $node = ['key' => 'menu', 'type' => 'special', 'content' => 'Odpoczynek'];
+                    if ($location === 'node') {
+                        $node['additional_actions'] = ['addStamina' => ['value' => 30, 'value2' => 86400]];
+                    } else {
+                        $node['options'] = [['key' => 'rest', 'label' => 'Odpocznij', 'additional_actions' => [
+                            'addStamina' => ['value' => 30, 'value2' => 86400],
+                        ]]];
+                    }
+                    $operation = [
+                        'type' => $type, 'key' => 'bell', 'dialog_id' => $dialog->id,
+                        'data' => ['name' => 'Dzwonek', 'nodes' => [$node]],
+                    ];
+                    $this->assertTrue($service->validateOperations([$operation])['valid']);
+                    if ($location === 'node') {
+                        $operation['data']['nodes'][0]['additional_actions']['addStamina']['value'] = -30;
+                    } else {
+                        $operation['data']['nodes'][0]['options'][0]['additional_actions']['addStamina']['value2'] = -1;
+                    }
+                    $this->assertFalse($service->validateOperations([$operation])['valid']);
+                }
+            }
+        } finally {
+            DynamicModel::clearGlobalConnection();
+        }
+    }
+
     public function test_existing_map_can_be_renamed_and_reverted_without_changing_its_id(): void
     {
         app(McpWorldService::class)->use('test');

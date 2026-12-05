@@ -9,6 +9,24 @@ use PHPUnit\Framework\TestCase;
 
 class DialogNodeAdditionalActionsValidatorTest extends TestCase
 {
+    public function test_stamina_action_accepts_minutes_and_optional_shared_cooldown(): void
+    {
+        foreach ([['value' => 1], ['value' => 30, 'value2' => 86400], ['value' => 1440, 'value2' => 0]] as $action) {
+            $errors = [];
+            (new DialogNodeAdditionalActionsValidator)->validate('actions', ['addStamina' => $action],
+                function (string $error) use (&$errors): void {
+                    $errors[] = $error;
+                });
+            self::assertSame([], $errors);
+        }
+
+        foreach ([[], null, ['value' => 0], ['value' => 1441], ['value' => 1.5], ['value' => '30'],
+            ['value' => 30, 'value2' => null], ['value' => 30, 'value2' => -1],
+            ['value' => 30, 'value2' => 31536001], ['value' => 30, 'value2' => 1.5]] as $action) {
+            self::assertFalse(DialogNodeAdditionalActionsValidator::hasValidStaminaAction($action));
+        }
+    }
+
     public function test_existing_counter_actions_without_an_amount_remain_valid(): void
     {
         self::assertSame([], $this->validateAction(['value' => 5]));

@@ -14,6 +14,19 @@ class DialogNodeAdditionalActionsValidator implements ValidationRule
 
     public const ITEM_BINDINGS_ERROR = 'Wiązanie nagród musi zawierać jeden tryb (none, boundToOwner lub permanentlyBounded) dla każdego przedmiotu.';
 
+    public const STAMINA_ERROR = 'Odnawianie wyczerpania wymaga 1–1440 całkowitych minut i opcjonalnego czasu oczekiwania 0–31536000 sekund.';
+
+    public static function hasValidStaminaAction(mixed $action): bool
+    {
+        return is_array($action)
+            && is_int($action['value'] ?? null)
+            && $action['value'] >= 1
+            && $action['value'] <= 1440
+            && (! array_key_exists('value2', $action) || (
+                is_int($action['value2']) && $action['value2'] >= 0 && $action['value2'] <= 31536000
+            ));
+    }
+
     public static function hasValidItemBindings(array $action): bool
     {
         if (! array_key_exists('bindings', $action)) {
@@ -51,7 +64,13 @@ class DialogNodeAdditionalActionsValidator implements ValidationRule
                 return;
             }
 
-            if ($key === DialogNodeAdditionalAction::ADD_ITEMS->value) {
+            if ($key === DialogNodeAdditionalAction::ADD_STAMINA->value) {
+                if (! self::hasValidStaminaAction($ruleData)) {
+                    $fail(self::STAMINA_ERROR);
+
+                    return;
+                }
+            } elseif ($key === DialogNodeAdditionalAction::ADD_ITEMS->value) {
                 if (! is_array($ruleData['value']) || ! collect($ruleData['value'])->every(fn ($itemValue) => is_int($itemValue))) {
                     $fail("Dla rule: {$key}, wartość musi być tablicą liczb całkowitych.");
 

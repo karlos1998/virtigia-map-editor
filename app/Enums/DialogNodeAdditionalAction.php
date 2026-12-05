@@ -22,6 +22,9 @@ enum DialogNodeAdditionalAction: string
     #[Description('Dodaj złoto')]
     case ADD_GOLD = 'addGold';
 
+    #[Description('Odnów wyczerpanie (minuty)')]
+    case ADD_STAMINA = 'addStamina';
+
     #[Description('Dodaj punkty honoru')]
     case ADD_HONOR_POINTS = 'addHonorPoints';
 

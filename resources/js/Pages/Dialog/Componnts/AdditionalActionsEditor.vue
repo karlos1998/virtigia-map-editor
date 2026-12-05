@@ -77,6 +77,8 @@ const addAdditionalAction = (): void => {
         actions.value[action] = { value: '' };
     } else if (action === DialogNodeAdditionalAction.setOutfit) {
         actions.value[action] = { value: '', duration: 0 };
+    } else if (action === DialogNodeAdditionalAction.addStamina) {
+        actions.value[action] = { value: 30, value2: 86400 };
     } else if (action === DialogNodeAdditionalAction.addDialogCounter) {
         actions.value[action] = { value: null, value2: 1 };
     } else if (action === DialogNodeAdditionalAction.resetDialogCounter) {
@@ -447,6 +449,26 @@ defineExpose({
                 suffix="%"
                 class="dialog-editor-control dialog-editor-control--compact"
             />
+
+            <div v-if="actions[name] && name === DialogNodeAdditionalAction.addStamina">
+                <label :for="rewardBindingId + '-stamina-minutes'">Liczba minut</label>
+                <InputNumber
+                    :input-id="rewardBindingId + '-stamina-minutes'"
+                    v-model="actions[name].value"
+                    :min="1"
+                    :max="1440"
+                    :max-fraction-digits="0"
+                />
+                <label :for="rewardBindingId + '-stamina-cooldown'">Czas oczekiwania (sekundy, 0 = bez limitu)</label>
+                <InputNumber
+                    :input-id="rewardBindingId + '-stamina-cooldown'"
+                    v-model="actions[name].value2"
+                    :min="0"
+                    :max="31536000"
+                    :max-fraction-digits="0"
+                />
+                <p>Wspólny czas oczekiwania dla wszystkich dialogów odnawiających wyczerpanie tej postaci.</p>
+            </div>
 
             <BaseItemSearchSelect
                 v-if="actions[name] && name === DialogNodeAdditionalAction.addItems"

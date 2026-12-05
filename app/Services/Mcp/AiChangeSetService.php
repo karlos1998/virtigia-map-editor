@@ -1152,6 +1152,11 @@ class AiChangeSetService
     /** @param array<int, string> $errors */
     private function validateDialogRewardBinding(mixed $actions, string $prefix, array &$errors): void
     {
+        if (is_array($actions) && array_key_exists('addStamina', $actions)
+            && ! DialogNodeAdditionalActionsValidator::hasValidStaminaAction($actions['addStamina'])) {
+            $errors[] = $prefix.': '.DialogNodeAdditionalActionsValidator::STAMINA_ERROR;
+        }
+
         $reward = $actions['addItems'] ?? null;
         if (is_array($reward) && ! DialogNodeAdditionalActionsValidator::hasValidItemBindings($reward)) {
             $errors[] = $prefix.': '.DialogNodeAdditionalActionsValidator::ITEM_BINDINGS_ERROR;
