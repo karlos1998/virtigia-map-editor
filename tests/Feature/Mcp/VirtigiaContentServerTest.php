@@ -86,6 +86,7 @@ class VirtigiaContentServerTest extends TestCase
         $operationTypes = data_get($draftSchema, 'properties.operations.items.properties.type.enum');
         $this->assertContains('copy_map_bundle', $operationTypes);
         $this->assertContains('clone_map', $operationTypes);
+        $this->assertContains('rename_map', $operationTypes);
         $this->assertContains('create_hotel', $operationTypes);
     }
 
@@ -235,6 +236,39 @@ class VirtigiaContentServerTest extends TestCase
             $this->assertFalse(BaseNpc::query()->whereKey($baseNpcId)->exists());
             Storage::disk('s3')->assertMissing('img/locations/'.$map->src);
             Storage::disk('s3')->assertMissing('img/npc/'.$baseNpc->src);
+        } finally {
+            DynamicModel::clearGlobalConnection();
+        }
+    }
+
+    public function test_existing_map_can_be_renamed_and_reverted_without_changing_its_id(): void
+    {
+        app(McpWorldService::class)->use('test');
+
+        try {
+            $user = \App\Models\User::factory()->create();
+            $map = $this->createMap('Izba 6', 16, 16);
+            $service = app(AiChangeSetService::class);
+            $operation = [
+                'type' => 'rename_map',
+                'map_id' => $map->id,
+                'data' => ['name' => 'Knajpa pod Czarnym Tulipanem - Izba 6', 'expected_name' => 'Izba 6'],
+            ];
+            $this->assertFalse($service->validateOperations([array_replace($operation, ['map_id' => 0])])['valid']);
+            $this->assertFalse($service->validateOperations([array_replace($operation, ['data' => ['name' => '']])])['valid']);
+
+            $changeSet = $service->draft($user, 'test', 'Zmiana nazwy izby', null, [$operation]);
+            $this->assertSame('Izba 6', $map->fresh()->name);
+
+            $applied = $service->apply($user, $changeSet->id, 1);
+            $this->assertSame([$map->id], $applied->result['updated']['maps']);
+            $this->assertSame($operation['data']['name'], $map->fresh()->name);
+            $this->assertSame($map->src, $map->fresh()->src);
+            $this->assertSame($map->col, $map->fresh()->col);
+            $this->assertFalse($service->validateOperations([$operation])['valid']);
+
+            $service->revert($user, $changeSet->id);
+            $this->assertSame('Izba 6', $map->fresh()->name);
         } finally {
             DynamicModel::clearGlobalConnection();
         }

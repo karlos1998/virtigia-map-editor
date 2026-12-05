@@ -11,7 +11,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 
-#[Description('Validate and save a previewable Virtigia content change set. This never changes game-world data. Supports copy_map_bundle for cross-world map, asset, NPC and transition copying, same-world clone_map, create_hotel with assigned room entrances, map creation and collisions, BaseNPC creation from supplied graphics, directed transitions, quests, dialogs, placed NPCs, BaseItems including clones with new outfit uploads, shops and loot. In profession nodes set each option label to its exact enum code (w, p, m, b, t, h), once per code.')]
+#[Description('Validate and save a previewable Virtigia content change set. This never changes game-world data. Supports copy_map_bundle for cross-world map, asset, NPC and transition copying, same-world clone_map, create_hotel with assigned room entrances, map creation, renaming and collisions, BaseNPC creation from supplied graphics, directed transitions, quests, dialogs, placed NPCs, BaseItems including clones with new outfit uploads, shops and loot. In profession nodes set each option label to its exact enum code (w, p, m, b, t, h), once per code.')]
 class DraftChangeSetTool extends VirtigiaTool
 {
     protected string $name = 'draft_change_set';
@@ -80,6 +80,7 @@ class DraftChangeSetTool extends VirtigiaTool
                         'copy_map_bundle',
                         'clone_map',
                         'create_hotel',
+                        'rename_map',
                         'update_map_collisions',
                         'create_base_npc',
                         'create_map_transition',
@@ -93,7 +94,7 @@ class DraftChangeSetTool extends VirtigiaTool
                     'npc_id' => $schema->integer()->min(1),
                     'base_npc_id' => $schema->integer()->min(1),
                     'base_npc_key' => $schema->string()->description('Temporary key of a BaseNPC created earlier in this change set.'),
-                    'map_id' => $schema->integer()->min(1)->description('Existing map ID for update_map_collisions.'),
+                    'map_id' => $schema->integer()->min(1)->description('Existing map ID for rename_map or update_map_collisions.'),
                     'map_key' => $schema->string()->description('Temporary key of a map created earlier in this change set.'),
                     'item_id' => $schema->integer()->min(1)->description('Existing BaseItem ID.'),
                     'item_key' => $schema->string()->description('Temporary key of a BaseItem created or cloned earlier in this change set.'),
@@ -114,6 +115,7 @@ class DraftChangeSetTool extends VirtigiaTool
                     ])),
                     'data' => $schema->object([
                         'name' => $schema->string(),
+                        'expected_name' => $schema->string()->description('Optional current name to verify when using rename_map.'),
                         'steps' => $schema->array()->items($schema->object([
                             'key' => $schema->string()->description('Required for a step in create_quest.'),
                             'step_id' => $schema->integer()->min(1)->description('Required for a step in patch_quest.'),
@@ -223,7 +225,7 @@ class DraftChangeSetTool extends VirtigiaTool
                         'max_level' => $schema->integer()->min(0)->nullable(),
                         'required_base_item_id' => $schema->integer()->min(1)->nullable(),
                         'required_base_item_key' => $schema->string()->nullable()->description('Temporary key of a BaseItem created earlier in this change set.'),
-                    ])->description('Operation payload. Same-world clone_map: name and source_map_id, with explicit transition operations as needed. create_hotel: name, currency, period and rooms. New map: name + PNG/JPEG image_data_uri and optional collision/blocked_tiles. Collision patch: mode plus collision or tiles. New BaseNPC: name, image_data_uri, level, rank, category and optional rendering/behavior fields.'),
+                    ])->description('Operation payload. Same-world clone_map: name and source_map_id, with explicit transition operations as needed. create_hotel: name, currency, period and rooms. rename_map: top-level map_id and data.name with optional expected_name. New map: name + PNG/JPEG image_data_uri and optional collision/blocked_tiles. Collision patch: mode plus collision or tiles. New BaseNPC: name, image_data_uri, level, rank, category and optional rendering/behavior fields.'),
                 ]))
                 ->description('Ordered operations. Put create operations before operations that reference their temporary keys. Use @item:key inside dialog item actions.')
                 ->required(),

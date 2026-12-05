@@ -71,6 +71,7 @@ class AiChangeSetService
         'copy_map_bundle',
         'clone_map',
         'create_hotel',
+        'rename_map',
         'update_map_collisions',
         'create_base_npc',
         'create_map_transition',
@@ -458,6 +459,26 @@ class AiChangeSetService
 
             if (in_array($type, ['create_dialog', 'replace_dialog', 'patch_dialog'], true)) {
                 $this->validateHotelNodeReferences($data, $hotelKeys, $prefix, $errors);
+            }
+
+            if ($type === 'rename_map') {
+                $validator = Validator::make($operation, [
+                    'map_id' => ['required', 'integer', 'min:1'],
+                    'data' => ['required', 'array:name,expected_name'],
+                    'data.name' => ['required', 'string', 'max:255'],
+                    'data.expected_name' => ['sometimes', 'required', 'string', 'max:255'],
+                ]);
+                foreach ($validator->errors()->all() as $error) {
+                    $errors[] = "{$prefix}: {$error}";
+                }
+                if ($validator->passes()) {
+                    $map = GameMap::query()->find($operation['map_id']);
+                    if ($map === null) {
+                        $errors[] = "{$prefix}: map_id nie wskazuje istniejącej mapy w tym świecie.";
+                    } elseif (isset($data['expected_name']) && $map->name !== $data['expected_name']) {
+                        $errors[] = "{$prefix}: aktualna nazwa mapy różni się od expected_name.";
+                    }
+                }
             }
 
             if ($type === 'update_map_collisions') {
@@ -2040,16 +2061,25 @@ class AiChangeSetService
         }
 
         foreach ($operations as $operation) {
-            if ($operation['type'] !== 'update_map_collisions') {
+            if (! in_array($operation['type'], ['rename_map', 'update_map_collisions'], true)) {
                 continue;
             }
 
-            $map = GameMap::query()->findOrFail($this->resolveMapId($operation, $result['references']));
+            $map = GameMap::query()->lockForUpdate()->findOrFail($this->resolveMapId($operation, $result['references']));
             if (! in_array($map->id, $result['created']['maps'], true)) {
                 $before['maps'][(string) $map->id] ??= $this->snapshotMap($map);
                 $result['updated']['maps'][] = $map->id;
             }
             $data = $operation['data'];
+            if ($operation['type'] === 'rename_map') {
+                if (isset($data['expected_name']) && $map->name !== $data['expected_name']) {
+                    throw ValidationException::withMessages(['operations' => 'Aktualna nazwa mapy różni się od expected_name.']);
+                }
+                $this->mapService->updateName($map, $data['name']);
+
+                continue;
+            }
+
             $collision = $data['mode'] === 'replace'
                 ? $data['collision']
                 : $this->collisionWithTiles($map, $data['tiles'], $data['mode'] === 'block' ? '1' : '0');

@@ -704,6 +704,7 @@ class GameContentSearchService
                 'quests and automatic kill/time/next-day progress',
                 'dialog graph patches and all node/rule/action fields described above',
                 'existing shop/hotel assignment inside dialog nodes',
+                'renaming existing maps without changing their IDs',
                 'same-world map cloning and hotel creation with directed room entrances and key BaseItems',
                 'camera focus using existing NPC locations or coordinates',
                 'new maps from supplied PNG/JPEG graphics and exact row-major collision editing',
