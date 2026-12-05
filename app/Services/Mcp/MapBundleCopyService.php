@@ -194,11 +194,7 @@ class MapBundleCopyService
         $rows = $plan['rows'];
         $prefix = $world.'/mcp-copy-'.Str::uuid();
         foreach ($rows['maps'] as &$row) {
-            $row['src'] = $this->copyAsset('locations', $row['src'], $prefix.'/map-'.$row['id'], $uploadedAssets);
-            $thumbnail = $row['thumbnail_src'] ?? null;
-            $row['thumbnail_src'] = $thumbnail && Storage::disk('s3')->exists('img/locations/'.ltrim($thumbnail, '/'))
-                ? $this->copyAsset('locations', $thumbnail, $prefix.'/thumbnail-'.$row['id'], $uploadedAssets)
-                : null;
+            $row = $this->copyMapAssets($row, $prefix.'/map-'.$row['id'], $prefix.'/thumbnail-'.$row['id'], $uploadedAssets);
         }
         unset($row);
         $parents = [];
@@ -242,6 +238,28 @@ class MapBundleCopyService
             'npcs' => array_values($npcIds),
             'map_transitions' => $doorIds,
         ];
+    }
+
+    public function cloneMap(Map $source, string $name, string $world, array &$uploadedAssets): Map
+    {
+        $map = $source->replicate();
+        $prefix = $world.'/mcp-clone-'.Str::uuid();
+        $assets = $this->copyMapAssets($source->only(['src', 'thumbnail_src']), $prefix, $prefix.'/thumbnail', $uploadedAssets);
+
+        $map->forceFill([...$assets, 'name' => $name])->save();
+
+        return $map;
+    }
+
+    private function copyMapAssets(array $row, string $prefix, string $thumbnailPrefix, array &$uploadedAssets): array
+    {
+        $row['src'] = $this->copyAsset('locations', $row['src'], $prefix, $uploadedAssets);
+        $thumbnail = $row['thumbnail_src'] ?? null;
+        $row['thumbnail_src'] = $thumbnail && Storage::disk('s3')->exists('img/locations/'.ltrim($thumbnail, '/'))
+            ? $this->copyAsset('locations', $thumbnail, $thumbnailPrefix, $uploadedAssets)
+            : null;
+
+        return $row;
     }
 
     private function assertTile(Map $map, int $x, int $y): void

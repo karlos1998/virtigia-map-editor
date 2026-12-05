@@ -7,6 +7,7 @@ use App\Enums\BaseItemCurrency;
 use App\Enums\BaseItemRarity;
 use App\Enums\BaseNpcCategory;
 use App\Enums\BaseNpcRank;
+use App\Enums\HotelPeriod;
 use App\Enums\Profession;
 use App\Models\AiChangeSet;
 use App\Models\BaseItem;
@@ -17,6 +18,7 @@ use App\Models\DialogEdge;
 use App\Models\DialogNode;
 use App\Models\DialogNodeOption;
 use App\Models\Door;
+use App\Models\Hotel;
 use App\Models\HotelRoom;
 use App\Models\Map as GameMap;
 use App\Models\MobSpecies;
@@ -36,6 +38,7 @@ use App\Rules\DialogNodeEffectRules;
 use App\Services\BaseItemService;
 use App\Services\BaseNpcService;
 use App\Services\DialogLayoutService;
+use App\Services\HotelService;
 use App\Services\MapService;
 use App\Services\OutfitAssetService;
 use Illuminate\Support\Arr;
@@ -43,11 +46,14 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Throwable;
 
 class AiChangeSetService
 {
+    private const MAX_HOTEL_PERIOD_PRICE = 178_956_970;
+
     private const OPERATION_TYPES = [
         'create_quest',
         'patch_quest',
@@ -63,6 +69,8 @@ class AiChangeSetService
         'attach_item_to_base_npc_loot',
         'create_map',
         'copy_map_bundle',
+        'clone_map',
+        'create_hotel',
         'update_map_collisions',
         'create_base_npc',
         'create_map_transition',
@@ -78,6 +86,7 @@ class AiChangeSetService
         private readonly BaseNpcService $baseNpcService,
         private readonly OutfitAssetService $outfits,
         private readonly MapBundleCopyService $mapBundles,
+        private readonly HotelService $hotels,
     ) {}
 
     /** @param array<int, array<string, mixed>> $operations */
@@ -214,6 +223,7 @@ class AiChangeSetService
             $result = $changeSet->result ?? [];
             $before = $changeSet->before_snapshot ?? [];
 
+            HotelRoom::query()->whereKey(data_get($result, 'created.hotel_rooms', []))->delete();
             Door::query()->whereIn('id', data_get($result, 'created.map_transitions', []))->delete();
 
             foreach (data_get($before, 'map_transitions', []) as $snapshot) {
@@ -237,6 +247,8 @@ class AiChangeSetService
             foreach (data_get($before, 'dialogs', []) as $snapshot) {
                 $this->restoreDialog($snapshot);
             }
+
+            Hotel::query()->whereKey(data_get($result, 'created.hotels', []))->delete();
 
             foreach (data_get($before, 'quests', []) as $snapshot) {
                 $this->restoreQuest($snapshot);
@@ -366,6 +378,10 @@ class AiChangeSetService
         $mapKeys = [];
         $baseNpcKeys = [];
         $plannedMaps = [];
+        $hotelKeys = [];
+        $transitionKeys = [];
+        $hotelDoorReferences = [];
+        $deletedTransitionIds = [];
         $plannedShopPositions = [];
         $plannedBaseNpcLoots = [];
         $plannedTransitionTiles = [];
@@ -376,7 +392,7 @@ class AiChangeSetService
             $data = $operation['data'] ?? [];
             $prefix = 'Operacja '.($index + 1);
 
-            if (in_array($type, ['create_quest', 'create_dialog', 'create_base_item', 'clone_base_item', 'create_map', 'create_base_npc'], true)) {
+            if (in_array($type, ['create_quest', 'create_dialog', 'create_base_item', 'clone_base_item', 'create_map', 'clone_map', 'create_hotel', 'create_base_npc'], true)) {
                 $key = $operation['key'] ?? null;
                 if (! is_string($key) || $key === '') {
                     $errors[] = "{$prefix}: pole key jest wymagane dla {$type}.";
@@ -387,7 +403,8 @@ class AiChangeSetService
                 $bucket = match ($type) {
                     'create_quest' => $questKeys,
                     'create_dialog' => $dialogKeys,
-                    'create_map' => $mapKeys,
+                    'create_map', 'clone_map' => $mapKeys,
+                    'create_hotel' => $hotelKeys,
                     'create_base_npc' => $baseNpcKeys,
                     default => $itemKeys,
                 };
@@ -401,8 +418,10 @@ class AiChangeSetService
                     $dialogKeys[] = $key;
                 } elseif (in_array($type, ['create_base_item', 'clone_base_item'], true)) {
                     $itemKeys[] = $key;
-                } elseif ($type === 'create_map') {
+                } elseif (in_array($type, ['create_map', 'clone_map'], true)) {
                     $mapKeys[] = $key;
+                } elseif ($type === 'create_hotel') {
+                    $hotelKeys[] = $key;
                 } else {
                     $baseNpcKeys[] = $key;
                 }
@@ -413,6 +432,32 @@ class AiChangeSetService
                 if ($dimensions !== null) {
                     $plannedMaps[(string) $operation['key']] = [...$dimensions, 'name' => (string) ($data['name'] ?? '')];
                 }
+            }
+
+            if ($type === 'clone_map') {
+                $validator = Validator::make($data, [
+                    'name' => ['required', 'string', 'max:255'],
+                    'source_map_id' => ['required', 'integer', 'min:1'],
+                ]);
+                foreach ($validator->errors()->all() as $error) {
+                    $errors[] = "{$prefix}: {$error}";
+                }
+                if ($validator->passes()) {
+                    $source = GameMap::query()->find($data['source_map_id']);
+                    if ($source === null || ! $source->src || ! Storage::disk('s3')->exists('img/locations/'.ltrim($source->src, '/'))) {
+                        $errors[] = "{$prefix}: mapa źródłowa musi istnieć w tym świecie i mieć dostępną grafikę.";
+                    } else {
+                        $plannedMaps[$operation['key']] = ['x' => (int) $source->x, 'y' => (int) $source->y, 'name' => $data['name']];
+                    }
+                }
+            }
+
+            if ($type === 'create_hotel') {
+                $this->validateHotelOperation($data, $itemKeys, $transitionKeys, $hotelDoorReferences, $prefix, $errors);
+            }
+
+            if (in_array($type, ['create_dialog', 'replace_dialog', 'patch_dialog'], true)) {
+                $this->validateHotelNodeReferences($data, $hotelKeys, $prefix, $errors);
             }
 
             if ($type === 'update_map_collisions') {
@@ -500,6 +545,7 @@ class AiChangeSetService
                 $this->validateMapTransitionOperation(
                     $operation,
                     $itemKeys,
+                    $plannedMaps,
                     $plannedTransitionTiles,
                     $touchedTransitionIds,
                     $prefix,
@@ -507,7 +553,21 @@ class AiChangeSetService
                 );
             }
 
+            if ($type === 'create_map_transition' && isset($operation['key'])) {
+                if (in_array($operation['key'], $transitionKeys, true)) {
+                    $errors[] = "{$prefix}: key przejścia występuje więcej niż raz.";
+                }
+                $transitionKeys[] = $operation['key'];
+            }
+            if ($type === 'delete_map_transition' && isset($operation['transition_id'])) {
+                $deletedTransitionIds[] = 'id:'.$operation['transition_id'];
+            }
+
             $this->validateExistingItemReferences($operation, $prefix, $errors);
+        }
+
+        if (array_intersect($deletedTransitionIds, $hotelDoorReferences) !== []) {
+            $errors[] = 'Przejście przypisane do pokoju nie może zostać usunięte w tym samym szkicu.';
         }
 
         foreach ($this->placeholderReferences($operations, '@quest:') as $reference) {
@@ -1634,6 +1694,72 @@ class AiChangeSetService
         return null;
     }
 
+    private function validateHotelOperation(
+        array $data,
+        array $itemKeys,
+        array $transitionKeys,
+        array &$hotelDoorReferences,
+        string $prefix,
+        array &$errors,
+    ): void {
+        $validator = Validator::make($data, [
+            'name' => ['required', 'string', 'min:3', 'max:100'],
+            'currency' => ['required', Rule::enum(BaseItemCurrency::class)->except(BaseItemCurrency::UNSET)],
+            'period' => ['required', Rule::enum(HotelPeriod::class)],
+            'rooms' => ['required', 'array', 'list', 'min:1', 'max:30'],
+            'rooms.*' => ['required', 'array:transition_id,transition_key,item_id,item_key,price'],
+            'rooms.*.transition_id' => ['sometimes', 'integer', 'min:1'],
+            'rooms.*.transition_key' => ['sometimes', 'string'],
+            'rooms.*.item_id' => ['sometimes', 'integer', 'min:1'],
+            'rooms.*.item_key' => ['sometimes', 'string'],
+            'rooms.*.price' => ['required', 'integer', 'min:0', 'max:'.self::MAX_HOTEL_PERIOD_PRICE],
+        ]);
+        if ($validator->fails()) {
+            foreach ($validator->errors()->all() as $error) {
+                $errors[] = "{$prefix}: {$error}";
+            }
+
+            return;
+        }
+
+        foreach ($data['rooms'] as $index => $room) {
+            $roomPrefix = "{$prefix}, pokój ".($index + 1);
+            $this->validateItemReference($room, $itemKeys, $roomPrefix, $errors);
+            $doorId = $room['transition_id'] ?? null;
+            $doorKey = $room['transition_key'] ?? null;
+            if (($doorId === null) === ($doorKey === null)
+                || ($doorId !== null && ! Door::query()->whereKey($doorId)->exists())
+                || ($doorKey !== null && ! in_array($doorKey, $transitionKeys, true))) {
+                $errors[] = "{$roomPrefix}: podaj transition_id istniejących drzwi albo transition_key drzwi utworzonych wcześniej.";
+
+                continue;
+            }
+
+            $reference = $doorId !== null ? 'id:'.(int) $doorId : 'key:'.$doorKey;
+            if (in_array($reference, $hotelDoorReferences, true)
+                || ($doorId !== null && HotelRoom::query()->where('door_id', $doorId)->exists())) {
+                $errors[] = "{$roomPrefix}: drzwi są już przypisane do pokoju hotelowego.";
+            }
+            $hotelDoorReferences[] = $reference;
+        }
+    }
+
+    private function validateHotelNodeReferences(array $data, array $hotelKeys, string $prefix, array &$errors): void
+    {
+        foreach ($data['nodes'] ?? [] as $node) {
+            if (! is_array($node) || ! array_key_exists('hotel_key', $node)) {
+                continue;
+            }
+
+            if (($node['type'] ?? null) !== 'hotel'
+                || isset($node['hotel_id'])
+                || ! is_string($node['hotel_key'])
+                || ! in_array($node['hotel_key'], $hotelKeys, true)) {
+                $errors[] = "{$prefix}: hotel_key wymaga węzła typu hotel i musi wskazywać hotel utworzony wcześniej w tym commicie.";
+            }
+        }
+    }
+
     /**
      * @param  array<int, string>  $itemKeys
      * @param  array<int, string>  $plannedTransitionTiles
@@ -1643,6 +1769,7 @@ class AiChangeSetService
     private function validateMapTransitionOperation(
         array $operation,
         array $itemKeys,
+        array $plannedMaps,
         array &$plannedTransitionTiles,
         array &$touchedTransitionIds,
         string $prefix,
@@ -1682,9 +1809,11 @@ class AiChangeSetService
 
         $allowedFields = [
             'source_map_id',
+            'source_map_key',
             'source_x',
             'source_y',
             'destination_map_id',
+            'destination_map_key',
             'destination_x',
             'destination_y',
             'min_level',
@@ -1702,44 +1831,47 @@ class AiChangeSetService
             return;
         }
 
-        $sourceMapId = array_key_exists('source_map_id', $data) ? $data['source_map_id'] : $transition?->map_id;
+        $sourceMapKey = $data['source_map_key'] ?? null;
+        $destinationMapKey = $data['destination_map_key'] ?? null;
+        $sourceMapId = array_key_exists('source_map_id', $data) ? $data['source_map_id'] : ($sourceMapKey === null ? $transition?->map_id : null);
+        $destinationMapId = array_key_exists('destination_map_id', $data) ? $data['destination_map_id'] : ($destinationMapKey === null ? $transition?->go_map_id : null);
         $sourceX = array_key_exists('source_x', $data) ? $data['source_x'] : $transition?->x;
         $sourceY = array_key_exists('source_y', $data) ? $data['source_y'] : $transition?->y;
-        $destinationMapId = array_key_exists('destination_map_id', $data) ? $data['destination_map_id'] : $transition?->go_map_id;
         $destinationX = array_key_exists('destination_x', $data) ? $data['destination_x'] : $transition?->go_x;
         $destinationY = array_key_exists('destination_y', $data) ? $data['destination_y'] : $transition?->go_y;
-        $sourceMap = is_int($sourceMapId) ? GameMap::query()->find($sourceMapId) : null;
-        $destinationMap = is_int($destinationMapId) ? GameMap::query()->find($destinationMapId) : null;
+        $sourceMap = $this->mapDimensionsFromReference(['map_id' => $sourceMapId, 'map_key' => $sourceMapKey], $plannedMaps);
+        $destinationMap = $this->mapDimensionsFromReference(['map_id' => $destinationMapId, 'map_key' => $destinationMapKey], $plannedMaps);
 
         if ($sourceMap === null) {
-            $errors[] = "{$prefix}: source_map_id nie wskazuje istniejącej mapy.";
+            $errors[] = "{$prefix}: podaj source_map_id istniejącej mapy albo source_map_key mapy z tego szkicu.";
         }
         if ($destinationMap === null) {
-            $errors[] = "{$prefix}: destination_map_id nie wskazuje istniejącej mapy.";
+            $errors[] = "{$prefix}: podaj destination_map_id istniejącej mapy albo destination_map_key mapy z tego szkicu.";
         }
 
         if ($sourceMap !== null && (! is_int($sourceX) || ! is_int($sourceY)
-            || $sourceX < 0 || $sourceY < 0 || $sourceX >= $sourceMap->x || $sourceY >= $sourceMap->y)) {
-            $errors[] = "{$prefix}: pozycja źródłowa wykracza poza mapę [{$sourceMap->name}].";
+            || $sourceX < 0 || $sourceY < 0 || $sourceX >= $sourceMap['x'] || $sourceY >= $sourceMap['y'])) {
+            $errors[] = "{$prefix}: pozycja źródłowa wykracza poza mapę [{$sourceMap['name']}].";
         }
         if ($destinationMap !== null && (! is_int($destinationX) || ! is_int($destinationY)
-            || $destinationX < 0 || $destinationY < 0 || $destinationX >= $destinationMap->x || $destinationY >= $destinationMap->y)) {
-            $errors[] = "{$prefix}: pozycja docelowa wykracza poza mapę [{$destinationMap->name}].";
+            || $destinationX < 0 || $destinationY < 0 || $destinationX >= $destinationMap['x'] || $destinationY >= $destinationMap['y'])) {
+            $errors[] = "{$prefix}: pozycja docelowa wykracza poza mapę [{$destinationMap['name']}].";
         }
 
         if ($sourceMap !== null && is_int($sourceX) && is_int($sourceY)) {
-            $occupiedByTransition = Door::query()
-                ->where('map_id', $sourceMap->id)
+            $occupiedByTransition = $sourceMapId !== null && Door::query()
+                ->where('map_id', $sourceMapId)
                 ->where('x', $sourceX)
                 ->where('y', $sourceY)
                 ->when($transition, fn ($query) => $query->where('id', '!=', $transition->id))
                 ->exists();
-            $occupiedByNpc = NpcLocation::query()
-                ->where('map_id', $sourceMap->id)
+            $occupiedByNpc = $sourceMapId !== null && NpcLocation::query()
+                ->where('map_id', $sourceMapId)
                 ->where('x', $sourceX)
                 ->where('y', $sourceY)
                 ->exists();
-            $tileKey = "{$sourceMap->id}:{$sourceX}:{$sourceY}";
+            $mapReference = $sourceMapId !== null ? "id:{$sourceMapId}" : "key:{$sourceMapKey}";
+            $tileKey = "{$mapReference}:{$sourceX}:{$sourceY}";
             if ($occupiedByTransition || $occupiedByNpc || in_array($tileKey, $plannedTransitionTiles, true)) {
                 $errors[] = "{$prefix}: na polu źródłowym {$tileKey} istnieje już NPC albo przejście.";
             }
@@ -1836,10 +1968,12 @@ class AiChangeSetService
                 'map_transitions' => [],
                 'maps' => [],
                 'base_npcs' => [],
+                'hotels' => [],
+                'hotel_rooms' => [],
             ],
             'updated' => ['quests' => [], 'dialogs' => [], 'npcs' => [], 'base_items' => [], 'map_transitions' => [], 'maps' => []],
             'deleted' => ['map_transitions' => []],
-            'references' => ['quests' => [], 'steps' => [], 'dialogs' => [], 'items' => [], 'maps' => [], 'base_npcs' => []],
+            'references' => ['quests' => [], 'steps' => [], 'dialogs' => [], 'items' => [], 'maps' => [], 'base_npcs' => [], 'hotels' => [], 'map_transitions' => []],
         ];
         $before = ['quests' => [], 'dialogs' => [], 'npcs' => [], 'base_items' => [], 'map_transitions' => [], 'maps' => []];
 
@@ -1857,6 +1991,14 @@ class AiChangeSetService
         }
 
         foreach ($operations as $operation) {
+            if ($operation['type'] === 'clone_map') {
+                $data = $operation['data'];
+                $source = GameMap::query()->findOrFail($data['source_map_id']);
+                $map = $this->mapBundles->cloneMap($source, $data['name'], $world, $uploadedMapCopyAssets);
+                $result['created']['maps'][] = $map->id;
+                $result['references']['maps'][$operation['key']] = $map->id;
+            }
+
             if ($operation['type'] === 'create_map') {
                 $data = $operation['data'];
                 $mime = str_starts_with($data['image_data_uri'], 'data:image/png') ? 'png' : 'jpg';
@@ -1981,14 +2123,20 @@ class AiChangeSetService
                 $transition = new Door;
                 $transition->forceFill($this->mapTransitionFields($operation['data'], $result['references']))->save();
                 $result['created']['map_transitions'][] = $transition->id;
+                if (isset($operation['key'])) {
+                    $result['references']['map_transitions'][$operation['key']] = $transition->id;
+                }
 
                 continue;
             }
 
-            $transition = Door::query()->findOrFail($operation['transition_id']);
+            $transition = Door::query()->lockForUpdate()->findOrFail($operation['transition_id']);
             $before['map_transitions'][(string) $transition->id] ??= $this->snapshotMapTransition($transition);
 
             if ($operation['type'] === 'delete_map_transition') {
+                if (HotelRoom::query()->where('door_id', $transition->id)->lockForUpdate()->first() !== null) {
+                    throw ValidationException::withMessages(['operations' => 'Drzwi są już przypisane do pokoju hotelowego.']);
+                }
                 $result['deleted']['map_transitions'][] = $transition->id;
                 $transition->delete();
 
@@ -2001,6 +2149,32 @@ class AiChangeSetService
                 $transition,
             ))->save();
             $result['updated']['map_transitions'][] = $transition->id;
+        }
+
+        foreach ($operations as $operation) {
+            if ($operation['type'] !== 'create_hotel') {
+                continue;
+            }
+
+            $data = $operation['data'];
+            $hotel = $this->hotels->create(Arr::only($data, ['name', 'currency', 'period']));
+            $result['created']['hotels'][] = $hotel->id;
+            $result['references']['hotels'][$operation['key']] = $hotel->id;
+
+            foreach ($data['rooms'] as $room) {
+                $doorId = $room['transition_id'] ?? $result['references']['map_transitions'][$room['transition_key']];
+                $door = Door::query()->lockForUpdate()->findOrFail($doorId);
+                if (HotelRoom::query()->where('door_id', $door->id)->lockForUpdate()->first() !== null) {
+                    throw ValidationException::withMessages(['operations' => 'Drzwi są już przypisane do pokoju hotelowego.']);
+                }
+
+                $hotelRoom = $this->hotels->createRoom($hotel, [
+                    'door_id' => $door->id,
+                    'base_item_id' => $this->resolveItemId($room, $result['references']),
+                    'price' => $room['price'],
+                ]);
+                $result['created']['hotel_rooms'][] = $hotelRoom->id;
+            }
         }
 
         foreach ($operations as $operation) {
@@ -2086,6 +2260,15 @@ class AiChangeSetService
             }
 
             $data = $this->resolvePlaceholders($operation['data'], $result['references']);
+            $nodes = $data['nodes'] ?? [];
+            foreach ($nodes as &$node) {
+                if (isset($node['hotel_key'])) {
+                    $node['hotel_id'] = $result['references']['hotels'][$node['hotel_key']];
+                    unset($node['hotel_key']);
+                }
+            }
+            unset($node);
+            $data['nodes'] = $nodes;
 
             if ($operation['type'] === 'patch_dialog') {
                 $dialog = Dialog::query()->findOrFail($operation['dialog_id']);
@@ -2534,8 +2717,23 @@ class AiChangeSetService
             ];
         }
 
+        $hotelSnapshots = [];
+        $hotelIds = data_get($result, 'created.hotels', []);
+        if ($hotelIds !== []) {
+            $hotelSnapshots['hotels'] = Hotel::query()->whereKey($hotelIds)
+                ->with(['rooms' => fn ($rooms) => $rooms->orderBy('id'), 'rooms.door'])
+                ->orderBy('id')->get()->map(fn (Hotel $hotel): array => [
+                    'hotel' => $hotel->getAttributes(),
+                    'rooms' => $hotel->rooms->map(fn (HotelRoom $room): array => [
+                        'room' => $room->getAttributes(),
+                        'door' => $this->snapshotMapTransition($room->door),
+                    ])->all(),
+                ])->all();
+        }
+
         return [
             ...$bundleSnapshots,
+            ...$hotelSnapshots,
             'quests' => Quest::query()->whereIn('id', $questIds)->orderBy('id')->get()
                 ->mapWithKeys(fn (Quest $quest): array => [(string) $quest->id => $this->snapshotQuest($quest)])->all(),
             'dialogs' => Dialog::query()->whereIn('id', $dialogIds)->orderBy('id')->get()
@@ -2842,6 +3040,12 @@ class AiChangeSetService
             }
         }
 
+        foreach (['source_map_key' => 'map_id', 'destination_map_key' => 'go_map_id'] as $input => $column) {
+            if (isset($data[$input])) {
+                $fields[$column] = $references['maps'][$data[$input]];
+            }
+        }
+
         if (array_key_exists('required_base_item_key', $data)) {
             $fields['required_base_item_id'] = $data['required_base_item_key'] === null
                 ? null
@@ -2928,21 +3132,22 @@ class AiChangeSetService
     private function assertCreatedEntitiesHaveNoOutsideReferences(array $result): void
     {
         $createdTransitionIds = data_get($result, 'created.map_transitions', []);
-        if (HotelRoom::query()->whereIn('door_id', $createdTransitionIds)->exists()) {
+        $createdHotelRoomIds = data_get($result, 'created.hotel_rooms', []);
+        if (HotelRoom::query()->whereIn('door_id', $createdTransitionIds)->whereNotIn('id', $createdHotelRoomIds)->exists()) {
             throw ValidationException::withMessages([
                 'change_set' => 'Nie można cofnąć commita: utworzone przejście zostało później przypisane do pokoju hotelowego.',
             ]);
         }
 
         $createdNpcIds = data_get($result, 'created.npcs', []);
-        if (($result['map_bundle'] ?? false) && GameMap::query()->whereIn('parent_map_id', $result['created']['maps'])
-            ->whereNotIn('id', $result['created']['maps'])->exists()) {
+        $createdMapIds = data_get($result, 'created.maps', []);
+        if (GameMap::query()->whereIn('parent_map_id', $createdMapIds)->whereNotIn('id', $createdMapIds)->exists()) {
             throw ValidationException::withMessages(['change_set' => 'Utworzona mapa została później przypisana jako mapa nadrzędna.']);
         }
-        foreach (GameMap::query()->whereIn('id', data_get($result, 'created.maps', []))->get() as $map) {
+        foreach (GameMap::query()->whereKey($createdMapIds)->get() as $map) {
             $outsideDoor = Door::query()
                 ->where(fn ($query) => $query->where('map_id', $map->id)->orWhere('go_map_id', $map->id))
-                ->whereNotIn('id', $createdTransitionIds)
+                ->whereNotIn('id', array_merge($createdTransitionIds, data_get($result, 'updated.map_transitions', [])))
                 ->exists();
             $outsideNpc = NpcLocation::query()
                 ->where('map_id', $map->id)
@@ -2982,6 +3187,13 @@ class AiChangeSetService
         }
 
         $touchedDialogIds = array_merge($createdDialogIds, data_get($result, 'updated.dialogs', []));
+        if (DialogNode::query()->whereIn('hotel_id', data_get($result, 'created.hotels', []))
+            ->whereNotIn('source_dialog_id', $touchedDialogIds)->exists()) {
+            throw ValidationException::withMessages([
+                'change_set' => 'Nie można cofnąć commita: utworzony hotel został później użyty w innym dialogu.',
+            ]);
+        }
+
         foreach (Quest::query()->whereIn('id', data_get($result, 'created.quests', []))->get() as $quest) {
             $outsideDialogs = $quest->getDialogs()->pluck('id')->diff($touchedDialogIds);
             if ($outsideDialogs->isNotEmpty()) {
@@ -3004,7 +3216,7 @@ class AiChangeSetService
                 ->exists();
             $outsideDialogs = $baseItem->dialogs()->pluck('dialogs.id')->diff($touchedDialogIds);
 
-            if ($hasOutsideShop || $hasOutsideLoot || $outsideDialogs->isNotEmpty() || $baseItem->hotelRooms()->exists()) {
+            if ($hasOutsideShop || $hasOutsideLoot || $outsideDialogs->isNotEmpty() || $baseItem->hotelRooms()->whereNotIn('id', $createdHotelRoomIds)->exists()) {
                 throw ValidationException::withMessages([
                     'change_set' => "Nie można cofnąć commita: utworzony item [{$baseItem->id}] został później użyty poza tym commitem.",
                 ]);

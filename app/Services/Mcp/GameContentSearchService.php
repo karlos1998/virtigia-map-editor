@@ -576,9 +576,9 @@ class GameContentSearchService
                     'requirements' => 'shop_id must identify an existing shop. Preserve it when editing neighboring dialogue.',
                 ],
                 'hotel' => [
-                    'purpose' => 'Opens an existing hotel.',
-                    'fields' => ['hotel_id'],
-                    'requirements' => 'hotel_id must identify an existing hotel.',
+                    'purpose' => 'Opens the rental panel for the hotel.',
+                    'fields' => ['hotel_id', 'hotel_key'],
+                    'requirements' => 'Use an existing hotel_id or the hotel_key of a create_hotel operation earlier in the change set.',
                 ],
                 'teleportation' => [
                     'purpose' => 'Teleports to an existing map or creates an instance of it.',
@@ -704,6 +704,7 @@ class GameContentSearchService
                 'quests and automatic kill/time/next-day progress',
                 'dialog graph patches and all node/rule/action fields described above',
                 'existing shop/hotel assignment inside dialog nodes',
+                'same-world map cloning and hotel creation with directed room entrances and key BaseItems',
                 'camera focus using existing NPC locations or coordinates',
                 'new maps from supplied PNG/JPEG graphics and exact row-major collision editing',
                 'new BaseNPC definitions from supplied PNG/GIF graphics and placed NPCs',
@@ -712,7 +713,7 @@ class GameContentSearchService
             ],
             'not_exposed_for_ai_writes' => [
                 'generated or guessed map/BaseNPC graphics; the source graphic must be supplied',
-                'hotels/rooms, dialog counters and seasonal-event creation',
+                'dialog counters and seasonal-event creation',
                 'books, audio, map tracks, respawn/spawn points and special attacks',
             ],
         ];

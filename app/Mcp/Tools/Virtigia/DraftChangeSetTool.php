@@ -11,7 +11,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 
-#[Description('Validate and save a previewable Virtigia content change set. This never changes game-world data. Supports copy_map_bundle for cross-world map, asset, NPC and transition copying, map creation and collisions, BaseNPC creation from supplied graphics, directed transitions, quests, dialogs, placed NPCs, BaseItems including clones with new outfit uploads, shops and loot. In profession nodes set each option label to its exact enum code (w, p, m, b, t, h), once per code.')]
+#[Description('Validate and save a previewable Virtigia content change set. This never changes game-world data. Supports copy_map_bundle for cross-world map, asset, NPC and transition copying, same-world clone_map, create_hotel with assigned room entrances, map creation and collisions, BaseNPC creation from supplied graphics, directed transitions, quests, dialogs, placed NPCs, BaseItems including clones with new outfit uploads, shops and loot. In profession nodes set each option label to its exact enum code (w, p, m, b, t, h), once per code.')]
 class DraftChangeSetTool extends VirtigiaTool
 {
     protected string $name = 'draft_change_set';
@@ -78,13 +78,15 @@ class DraftChangeSetTool extends VirtigiaTool
                         'attach_item_to_base_npc_loot',
                         'create_map',
                         'copy_map_bundle',
+                        'clone_map',
+                        'create_hotel',
                         'update_map_collisions',
                         'create_base_npc',
                         'create_map_transition',
                         'update_map_transition',
                         'delete_map_transition',
                     ])->required(),
-                    'key' => $schema->string()->description('Temporary key for a created quest, dialog, BaseItem, map, or BaseNPC.'),
+                    'key' => $schema->string()->description('Temporary key for a created entity, including a hotel or directed transition.'),
                     'dialog_id' => $schema->integer()->min(1),
                     'quest_id' => $schema->integer()->min(1)->description('Existing quest ID for patch_quest.'),
                     'dialog_key' => $schema->string(),
@@ -132,7 +134,7 @@ class DraftChangeSetTool extends VirtigiaTool
                             'auto_advance_to_step_key' => $schema->string()->nullable()->description('create_quest only; requires auto_advance_next_day.'),
                             'auto_advance_to_step_id' => $schema->integer()->min(1)->nullable()->description('patch_quest only; requires auto_advance_next_day.'),
                         ])->withoutAdditionalProperties()),
-                        'nodes' => $schema->array()->items($schema->object())->description('Dialog nodes; exact create/patch shapes are documented by the Virtigia Content Authoring skill.'),
+                        'nodes' => $schema->array()->items($schema->object())->description('Dialog nodes; a hotel node may use hotel_key for a hotel created earlier in this change set.'),
                         'edges' => $schema->array()->items($schema->object())->description('Dialog edges.'),
                         'delete_node_ids' => $schema->array()->items($schema->integer()->min(1)),
                         'delete_option_ids' => $schema->array()->items($schema->integer()->min(1)),
@@ -141,6 +143,14 @@ class DraftChangeSetTool extends VirtigiaTool
                         'rarity' => $schema->string(),
                         'price' => $schema->integer()->min(0),
                         'currency' => $schema->string(),
+                        'period' => $schema->string()->enum(['week', 'month', 'year'])->description('Rental period for create_hotel.'),
+                        'rooms' => $schema->array()->items($schema->object([
+                            'transition_id' => $schema->integer()->min(1),
+                            'transition_key' => $schema->string(),
+                            'item_id' => $schema->integer()->min(1),
+                            'item_key' => $schema->string(),
+                            'price' => $schema->integer()->min(0)->required(),
+                        ])->withoutAdditionalProperties())->description('For each room, supply its inbound transition ID or key and its rental BaseItem ID or key. Price is per period.'),
                         'specific_currency_price' => $schema->integer()->min(0)->nullable(),
                         'attributes' => $schema->object()->nullable(),
                         'attributes_patch' => $schema->object()->nullable(),
@@ -201,17 +211,19 @@ class DraftChangeSetTool extends VirtigiaTool
                                 'target_id' => $schema->integer()->min(1)->required(),
                             ]))
                             ->description('Map source transition key items to existing target items.'),
-                        'source_map_id' => $schema->integer()->min(1),
+                        'source_map_id' => $schema->integer()->min(1)->description('Existing source map for a transition or same-world clone_map.'),
+                        'source_map_key' => $schema->string()->description('Temporary source map key for a directed transition.'),
                         'source_x' => $schema->integer()->min(0),
                         'source_y' => $schema->integer()->min(0),
                         'destination_map_id' => $schema->integer()->min(1),
+                        'destination_map_key' => $schema->string()->description('Temporary destination map key for a directed transition.'),
                         'destination_x' => $schema->integer()->min(0),
                         'destination_y' => $schema->integer()->min(0),
                         'min_level' => $schema->integer()->min(0)->nullable(),
                         'max_level' => $schema->integer()->min(0)->nullable(),
                         'required_base_item_id' => $schema->integer()->min(1)->nullable(),
                         'required_base_item_key' => $schema->string()->nullable()->description('Temporary key of a BaseItem created earlier in this change set.'),
-                    ])->description('Operation payload. New map: name + PNG/JPEG image_data_uri and optional collision/blocked_tiles. Collision patch: mode plus collision or tiles. New BaseNPC: name, image_data_uri, level, rank, category and optional rendering/behavior fields.'),
+                    ])->description('Operation payload. Same-world clone_map: name and source_map_id, with explicit transition operations as needed. create_hotel: name, currency, period and rooms. New map: name + PNG/JPEG image_data_uri and optional collision/blocked_tiles. Collision patch: mode plus collision or tiles. New BaseNPC: name, image_data_uri, level, rank, category and optional rendering/behavior fields.'),
                 ]))
                 ->description('Ordered operations. Put create operations before operations that reference their temporary keys. Use @item:key inside dialog item actions.')
                 ->required(),

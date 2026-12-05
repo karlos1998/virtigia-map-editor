@@ -83,7 +83,10 @@ class VirtigiaContentServerTest extends TestCase
         $this->assertContains('revert_change_set', $toolNames);
 
         $draftSchema = collect($payload['result']['tools'])->firstWhere('name', 'draft_change_set')['inputSchema'];
-        $this->assertContains('copy_map_bundle', data_get($draftSchema, 'properties.operations.items.properties.type.enum'));
+        $operationTypes = data_get($draftSchema, 'properties.operations.items.properties.type.enum');
+        $this->assertContains('copy_map_bundle', $operationTypes);
+        $this->assertContains('clone_map', $operationTypes);
+        $this->assertContains('create_hotel', $operationTypes);
     }
 
     public function test_protected_resource_metadata_points_to_virtigia_oauth(): void
@@ -232,6 +235,133 @@ class VirtigiaContentServerTest extends TestCase
             $this->assertFalse(BaseNpc::query()->whereKey($baseNpcId)->exists());
             Storage::disk('s3')->assertMissing('img/locations/'.$map->src);
             Storage::disk('s3')->assertMissing('img/npc/'.$baseNpc->src);
+        } finally {
+            DynamicModel::clearGlobalConnection();
+        }
+    }
+
+    public function test_same_world_clone_and_gold_hotel_can_be_drafted_applied_and_reverted(): void
+    {
+        $disk = Storage::fake('s3');
+        app(McpWorldService::class)->use('test');
+
+        try {
+            $user = \App\Models\User::factory()->create();
+            $floor = $this->createMap('Piętro zajazdu', 20, 20);
+            $source = $this->createMap('Izba 6', 16, 16);
+            $source->forceFill([
+                'src' => 'maps/room.png',
+                'thumbnail_src' => 'maps/room-thumb.png',
+                'col' => '1'.str_repeat('0', 255),
+                'parent_map_id' => $floor->id,
+            ])->save();
+            $disk->put('img/locations/'.$source->src, 'room graphic');
+            $disk->put('img/locations/'.$source->thumbnail_src, 'room thumbnail');
+            $oldDoor = Door::query()->create([
+                'map_id' => $floor->id, 'x' => 14, 'y' => 9,
+                'go_map_id' => $source->id, 'go_x' => 8, 'go_y' => 12,
+            ]);
+            $baseItem = BaseItem::query()->create([
+                'name' => 'Klucz testowy',
+                'src' => 'items/test/key.png',
+                'stats' => '',
+                'cl' => 0,
+                'pr' => 0,
+                'edited_manually' => true,
+                'attributes' => ['description' => 'Stary zajazd'],
+                'category' => 'keys',
+                'rarity' => 'common',
+                'price' => 0,
+                'currency' => 'unset',
+            ]);
+            $dialog = Dialog::query()->create(['name' => 'Łucja']);
+            $intro = $dialog->nodes()->create(['type' => 'special', 'content' => 'Słucham?', 'position' => ['x' => 0, 'y' => 0]]);
+            $operations = [
+                ['type' => 'clone_map', 'key' => 'room', 'data' => ['source_map_id' => $source->id, 'name' => 'Izba 5']],
+                ['type' => 'create_map_transition', 'key' => 'entrance', 'data' => [
+                    'source_map_id' => $floor->id, 'source_x' => 12, 'source_y' => 9,
+                    'destination_map_key' => 'room', 'destination_x' => 8, 'destination_y' => 12,
+                ]],
+                ['type' => 'create_map_transition', 'data' => [
+                    'source_map_key' => 'room', 'source_x' => 8, 'source_y' => 12,
+                    'destination_map_id' => $floor->id, 'destination_x' => 12, 'destination_y' => 9,
+                ]],
+                ['type' => 'clone_base_item', 'key' => 'rental-key', 'source_base_item_id' => $baseItem->id, 'data' => [
+                    'name' => 'Klucz do tawerny',
+                    'attributes_patch' => ['description' => 'Knajpa pod Czarnym Tulipanem'],
+                ]],
+                ['type' => 'create_hotel', 'key' => 'tulipan', 'data' => [
+                    'name' => 'Knajpa pod Czarnym Tulipanem',
+                    'currency' => 'gold',
+                    'period' => 'month',
+                    'rooms' => [
+                        ['transition_key' => 'entrance', 'item_key' => 'rental-key', 'price' => 1_000_000],
+                        ['transition_id' => $oldDoor->id, 'item_key' => 'rental-key', 'price' => 1_000_000],
+                    ],
+                ]],
+                ['type' => 'patch_dialog', 'dialog_id' => $dialog->id, 'data' => [
+                    'nodes' => [
+                        ['id' => $intro->id, 'key' => 'intro', 'options' => [['key' => 'rent', 'label' => 'Szukam izby.']]],
+                        ['key' => 'hotel', 'type' => 'hotel', 'hotel_key' => 'tulipan'],
+                    ],
+                    'edges' => [['source_node_id' => null, 'source_node_key' => 'intro', 'source_option_key' => 'rent', 'target_node_key' => 'hotel']],
+                ]],
+            ];
+
+            $service = app(AiChangeSetService::class);
+            $duplicate = $operations;
+            $duplicate[4]['data']['rooms'][] = $operations[4]['data']['rooms'][0];
+            $this->assertFalse($service->validateOperations($duplicate)['valid']);
+            $wrongOrder = $operations;
+            [$wrongOrder[4], $wrongOrder[5]] = [$wrongOrder[5], $wrongOrder[4]];
+            $this->assertFalse($service->validateOperations($wrongOrder)['valid']);
+            $outsideMap = $operations;
+            $outsideMap[1]['data']['destination_x'] = 16;
+            $this->assertFalse($service->validateOperations($outsideMap)['valid']);
+
+            $changeSet = $service->draft($user, 'test', 'Wynajem pod Czarnym Tulipanem', null, $operations);
+            $this->assertFalse(Hotel::query()->where('name', 'Knajpa pod Czarnym Tulipanem')->exists());
+            $this->assertFalse(GameMap::query()->where('name', 'Izba 5')->exists());
+
+            $applied = $service->apply($user, $changeSet->id, 1);
+            $references = $applied->result['references'];
+            $hotel = Hotel::query()->with('rooms')->findOrFail($references['hotels']['tulipan']);
+            $map = GameMap::query()->findOrFail($references['maps']['room']);
+            $key = BaseItem::query()->findOrFail($references['items']['rental-key']);
+            $entrance = Door::query()->findOrFail($references['map_transitions']['entrance']);
+
+            $this->assertSame('gold', $hotel->currency->value);
+            $this->assertSame('month', $hotel->period->value);
+            $this->assertSame([$entrance->id, $oldDoor->id], $hotel->rooms->sortBy('id')->pluck('door_id')->values()->all());
+            $this->assertSame([1_000_000], $hotel->rooms->pluck('price')->unique()->values()->all());
+            $this->assertSame([$key->id], $hotel->rooms->pluck('base_item_id')->unique()->values()->all());
+            $this->assertSame($baseItem->src, $key->src);
+            $this->assertSame('Knajpa pod Czarnym Tulipanem', $key->attributes['description']);
+            $hotelNode = $dialog->nodes()->where('type', 'hotel')->sole();
+            $this->assertSame($hotel->id, $hotelNode->hotel_id);
+            $edge = $dialog->edges()->sole();
+            $this->assertNull($edge->source_node_id);
+            $this->assertSame($intro->options()->sole()->id, $edge->source_option_id);
+            $this->assertSame($hotelNode->id, $edge->target_node_id);
+            $this->assertSame($map->id, $entrance->go_map_id);
+            $this->assertSame($floor->id, $map->doors()->sole()->go_map_id);
+            $this->assertSame($source->col, $map->col);
+            $this->assertSame($floor->id, $map->parent_map_id);
+            $this->assertNotSame($source->src, $map->src);
+            $this->assertSame('room graphic', $disk->get('img/locations/'.$map->src));
+            $this->assertSame('room thumbnail', $disk->get('img/locations/'.$map->thumbnail_src));
+
+            $service->revert($user, $changeSet->id);
+
+            $this->assertFalse(Hotel::query()->whereKey($hotel->id)->exists());
+            $this->assertFalse(HotelRoom::query()->where('hotel_id', $hotel->id)->exists());
+            $this->assertFalse(GameMap::query()->whereKey($map->id)->exists());
+            $this->assertFalse(Door::query()->whereKey($entrance->id)->exists());
+            $this->assertTrue(Door::query()->whereKey($oldDoor->id)->exists());
+            $this->assertFalse(BaseItem::withTrashed()->whereKey($key->id)->exists());
+            $this->assertSame([$intro->id], $dialog->nodes()->pluck('id')->all());
+            $disk->assertMissing(['img/locations/'.$map->src, 'img/locations/'.$map->thumbnail_src]);
+            $disk->assertExists(['img/locations/'.$source->src, 'img/locations/'.$source->thumbnail_src]);
         } finally {
             DynamicModel::clearGlobalConnection();
         }
@@ -934,7 +1064,7 @@ class VirtigiaContentServerTest extends TestCase
         $this->assertSame('optional signed 32-bit integer amount to add; defaults to 1; negative values subtract', $capabilities['additional_actions']['actions']['addDialogCounter']['value2']);
         $this->assertSame('start combat with the interacted NPC', $capabilities['option_additional_action']['values']['BATTLE']);
         $this->assertContains('directed map transitions with coordinates, level ranges and required BaseItems', $capabilities['supported_authoring']);
-        $this->assertContains('hotels/rooms, dialog counters and seasonal-event creation', $capabilities['not_exposed_for_ai_writes']);
+        $this->assertContains('dialog counters and seasonal-event creation', $capabilities['not_exposed_for_ai_writes']);
     }
 
     public function test_mcp_requires_exact_unique_profession_codes_for_dialog_creation_and_patching(): void
