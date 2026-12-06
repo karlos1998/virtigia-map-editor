@@ -430,12 +430,14 @@ Route::get('debug-stats/api/base-npcs', function () {
 
 Route::get('go-to-test', function () {
     Auth::getSession()->put('world', 'test');
+    Auth::user()?->update(['last_world' => 'test']);
 
     return response()->redirectTo('/');
 });
 
 Route::get('go-to-classic', function () {
     Auth::getSession()->put('world', 'classic');
+    Auth::user()?->update(['last_world' => 'classic']);
 
     return response()->redirectTo('/');
 });

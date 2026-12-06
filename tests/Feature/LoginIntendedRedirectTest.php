@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Models\User;
+use App\Models\WorldTemplate;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Socialite\Facades\Socialite;
 use Laravel\Socialite\Two\User as SocialiteUser;
@@ -27,6 +29,53 @@ class LoginIntendedRedirectTest extends TestCase
         $this->mockOAuthUser(['map_editor_access' => true]);
 
         $this->get('/login/callback')->assertRedirect(route('dashboard'));
+    }
+
+    public function test_login_restores_the_last_world_selected_by_the_user(): void
+    {
+        $this->createWorld('retro');
+        $this->createWorld('classic');
+        config(['world_templates.default' => 'retro']);
+
+        $this->mockOAuthUser(['map_editor_access' => true]);
+        $this->get('/login/callback');
+        $this->post('/switch-world', ['world' => 'classic'])->assertRedirect();
+
+        $this->assertSame('classic', User::query()->find(987654)->last_world);
+
+        $this->flushSession();
+        auth()->logout();
+
+        $this->get('/login/callback');
+
+        $this->assertSame('classic', session('world'));
+    }
+
+    public function test_login_falls_back_to_default_world_when_last_world_is_no_longer_visible(): void
+    {
+        $this->createWorld('retro');
+        $this->createWorld('classic', isVisible: false);
+        config(['world_templates.default' => 'retro']);
+
+        $this->mockOAuthUser(['map_editor_access' => true]);
+        $this->get('/login/callback');
+        User::query()->find(987654)->update(['last_world' => 'classic']);
+
+        $this->flushSession();
+        auth()->logout();
+
+        $this->get('/login/callback');
+
+        $this->assertSame('retro', session('world'));
+    }
+
+    private function createWorld(string $slug, bool $isVisible = true): WorldTemplate
+    {
+        return WorldTemplate::query()->updateOrCreate(['slug' => $slug], [
+            'name' => $slug, 'connection_name' => $slug,
+            'remote_database_server' => 'main1', 'database_name' => $slug,
+            'is_active' => true, 'is_visible' => $isVisible, 'is_production' => false,
+        ]);
     }
 
     private function mockOAuthUser(array $payload): void

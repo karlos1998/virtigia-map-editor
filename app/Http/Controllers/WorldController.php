@@ -13,6 +13,7 @@ class WorldController extends Controller
         $world = $request->validated('world');
 
         Auth::getSession()->put('world', $world);
+        $request->user()?->update(['last_world' => $world]);
 
         return redirect()->back();
     }

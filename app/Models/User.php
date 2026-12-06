@@ -27,6 +27,7 @@ class User extends Authenticatable
         'src',
         'roles',
         'permissions',
+        'last_world',
     ];
 
     /**
