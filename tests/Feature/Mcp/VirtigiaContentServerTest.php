@@ -91,6 +91,7 @@ class VirtigiaContentServerTest extends TestCase
         $this->assertContains('create_hotel', $operationTypes);
         $this->assertContains('replace_hotel_rooms', $operationTypes);
         $this->assertContains('move_npc_location', $operationTypes);
+        $this->assertContains('remove_npc_location', $operationTypes);
     }
 
     public function test_protected_resource_metadata_points_to_virtigia_oauth(): void
@@ -1399,6 +1400,83 @@ class VirtigiaContentServerTest extends TestCase
             $foreign->delete();
             Door::query()->where('map_id', $map->id)->delete();
             $item->forceDelete();
+            $map->delete();
+            DynamicModel::clearGlobalConnection();
+        }
+    }
+
+    public function test_npc_location_removal_is_guarded_preserves_other_occurrences_and_can_be_reverted(): void
+    {
+        app(McpWorldService::class)->use('test');
+        $map = $this->createMap('NPC removal MCP', 16, 16);
+        $baseNpc = BaseNpc::query()->create(['name' => 'NPC removal MCP', 'src' => 'test/mcp.gif', 'lvl' => 1, 'category' => 'NPC', 'profession' => 'w']);
+        $npc = Npc::query()->create(['base_npc_id' => $baseNpc->id, 'enabled' => false, 'auto_start_dialog_range' => 4]);
+        $location = $npc->locations()->create(['map_id' => $map->id, 'x' => 9, 'y' => 9]);
+        $other = $npc->locations()->create(['map_id' => $map->id, 'x' => 3, 'y' => 3]);
+        try {
+            $user = User::factory()->create();
+            $service = app(AiChangeSetService::class);
+            $remove = ['type' => 'remove_npc_location', 'npc_id' => $npc->id, 'data' => ['location_id' => $location->id, 'expected_map_id' => $map->id, 'expected_x' => 9, 'expected_y' => 9]];
+            foreach ([['location_id' => $other->id], ['expected_x' => 8], ['expected_map_id' => 99999999], ['x' => 4], ['unrecognized' => 1]] as $invalid) {
+                $operation = $remove;
+                $operation['data'] = array_replace($remove['data'], $invalid);
+                $this->assertFalse($service->validateOperations([$operation])['valid']);
+            }
+            $wrongOwner = $remove;
+            $wrongOwner['npc_id'] = 99999999;
+            $this->assertFalse($service->validateOperations([$wrongOwner])['valid']);
+            $missingGuard = $remove;
+            unset($missingGuard['data']['expected_x']);
+            $this->assertFalse($service->validateOperations([$missingGuard])['valid']);
+            $this->assertFalse($service->validateOperations([$remove, $remove])['valid']);
+            $move = $remove;
+            $move['type'] = 'move_npc_location';
+            $move['data'] += ['map_id' => $map->id, 'x' => 4, 'y' => 4];
+            $this->assertFalse($service->validateOperations([$move, $remove])['valid']);
+
+            $draft = $service->draft($user, 'test', 'Remove one occurrence', null, [$remove]);
+            $this->assertNotNull($location->fresh());
+            $service->apply($user, $draft->id, 1);
+            $this->assertNull($location->fresh());
+            $this->assertSame(3, (int) $other->fresh()->x);
+            $this->assertFalse($npc->fresh()->enabled);
+            $this->assertSame(4, $npc->fresh()->auto_start_dialog_range);
+            $this->assertNotNull($baseNpc->fresh());
+            $service->revert($user, $draft->id);
+            $this->assertSame(9, (int) $location->fresh()->x);
+            $this->assertCount(2, $npc->fresh()->locations);
+
+            $stale = $service->draft($user, 'test', 'Stale removal', null, [$remove]);
+            $location->update(['x' => 8]);
+            try {
+                $service->apply($user, $stale->id, 1);
+                $this->fail('Stale removal must be rejected.');
+            } catch (ValidationException $exception) {
+                $this->assertStringContainsString('zmieniła', implode(' ', $exception->validator->errors()->all()));
+            }
+            $this->assertSame(8, (int) $location->fresh()->x);
+            $location->update(['x' => 9]);
+            $guarded = $service->draft($user, 'test', 'Guarded removal revert', null, [$remove]);
+            $service->apply($user, $guarded->id, 1);
+            $other->update(['x' => 4]);
+            try {
+                $service->revert($user, $guarded->id);
+                $this->fail('Revert must preserve later edits.');
+            } catch (ValidationException $exception) {
+                $this->assertStringContainsString('później edytowana', implode(' ', $exception->validator->errors()->all()));
+            }
+            $this->assertNull($location->fresh());
+            $this->assertSame(4, (int) $other->fresh()->x);
+            $removeLast = ['type' => 'remove_npc_location', 'npc_id' => $npc->id, 'data' => ['location_id' => $other->id, 'expected_map_id' => $map->id, 'expected_x' => 4, 'expected_y' => 3]];
+            $last = $service->draft($user, 'test', 'Remove last occurrence', null, [$removeLast]);
+            $service->apply($user, $last->id, 1);
+            $this->assertCount(0, $npc->fresh()->locations);
+            $service->revert($user, $last->id);
+            $this->assertSame(4, (int) $other->fresh()->x);
+        } finally {
+            $npc->locations()->delete();
+            $npc->delete();
+            $baseNpc->delete();
             $map->delete();
             DynamicModel::clearGlobalConnection();
         }

@@ -63,6 +63,7 @@ class AiChangeSetService
         'assign_dialog_to_npc',
         'place_npc',
         'move_npc_location',
+        'remove_npc_location',
         'create_base_item',
         'clone_base_item',
         'update_base_item',
@@ -589,7 +590,7 @@ class AiChangeSetService
                 $this->validateDialogReference($operation, $dialogKeys, $prefix, $errors);
             }
 
-            if ($type === 'move_npc_location') {
+            if (in_array($type, ['move_npc_location', 'remove_npc_location'], true)) {
                 $this->validateNpcLocationMove($operation, $movingLocationIds, $movingTransitionIds, $plannedTransitionTiles, $touchedLocationIds, $prefix, $errors);
             }
 
@@ -1863,7 +1864,7 @@ class AiChangeSetService
     /** @param array<int, array<string, mixed>> $operations @return array<int, int> */
     private function movingLocationIds(array $operations): array
     {
-        return array_map('intval', array_column(array_column(array_filter($operations, fn (array $operation): bool => $operation['type'] === 'move_npc_location'), 'data'), 'location_id'));
+        return array_map('intval', array_column(array_column(array_filter($operations, fn (array $operation): bool => in_array($operation['type'], ['move_npc_location', 'remove_npc_location'], true)), 'data'), 'location_id'));
     }
 
     /** @param array<int, array<string, mixed>> $operations @return array<int, int> */
@@ -1883,7 +1884,11 @@ class AiChangeSetService
     private function validateNpcLocationMove(array $operation, array $movingLocationIds, array $movingTransitionIds, array &$plannedTiles, array &$touchedLocationIds, string $prefix, array &$errors): void
     {
         $data = $operation['data'] ?? [];
-        $fields = ['location_id', 'expected_map_id', 'expected_x', 'expected_y', 'map_id', 'x', 'y'];
+        $removing = $operation['type'] === 'remove_npc_location';
+        $fields = ['location_id', 'expected_map_id', 'expected_x', 'expected_y'];
+        if (! $removing) {
+            $fields = array_merge($fields, ['map_id', 'x', 'y']);
+        }
         $validator = Validator::make(['npc_id' => $operation['npc_id'] ?? null, 'data' => $data], [
             'npc_id' => ['required', 'integer', 'min:1'],
             'data' => ['required', 'array:'.implode(',', $fields)],
@@ -1891,9 +1896,9 @@ class AiChangeSetService
             'data.expected_map_id' => ['required', 'integer', 'min:1'],
             'data.expected_x' => ['required', 'integer', 'min:0'],
             'data.expected_y' => ['required', 'integer', 'min:0'],
-            'data.map_id' => ['required', 'integer', 'min:1'],
-            'data.x' => ['required', 'integer', 'min:0'],
-            'data.y' => ['required', 'integer', 'min:0'],
+            'data.map_id' => [$removing ? 'prohibited' : 'required', 'integer', 'min:1'],
+            'data.x' => [$removing ? 'prohibited' : 'required', 'integer', 'min:0'],
+            'data.y' => [$removing ? 'prohibited' : 'required', 'integer', 'min:0'],
         ]);
         if ($validator->fails()) {
             foreach ($validator->errors()->all() as $message) {
@@ -1909,13 +1914,16 @@ class AiChangeSetService
             return;
         }
         if (in_array((int) $location->id, $touchedLocationIds, true)) {
-            $errors[] = "{$prefix}: lokalizacja jest przesuwana więcej niż raz.";
+            $errors[] = "{$prefix}: lokalizacja jest zmieniana więcej niż raz.";
         }
         $touchedLocationIds[] = (int) $location->id;
         foreach (['map_id', 'x', 'y'] as $field) {
             if ((int) $location->{$field} !== (int) $data['expected_'.$field]) {
                 $errors[] = "{$prefix}: lokalizacja NPC zmieniła się od przygotowania szkicu.";
             }
+        }
+        if ($removing) {
+            return;
         }
         $map = GameMap::query()->find($data['map_id']);
         if ($map === null || $data['x'] >= $map->x || $data['y'] >= $map->y) {
@@ -2211,14 +2219,18 @@ class AiChangeSetService
                 throw ValidationException::withMessages(['operations' => $validation['errors']]);
             }
             foreach ($operations as $operation) {
-                if ($operation['type'] !== 'move_npc_location') {
+                if (! in_array($operation['type'], ['move_npc_location', 'remove_npc_location'], true)) {
                     continue;
                 }
                 $data = $operation['data'];
                 $location = $locations->firstWhere('id', $data['location_id']);
                 $npc = Npc::query()->findOrFail($operation['npc_id']);
                 $before['npcs'][(string) $npc->id] ??= $this->snapshotNpc($npc);
-                $location->forceFill(Arr::only($data, ['map_id', 'x', 'y']))->save();
+                if ($operation['type'] === 'remove_npc_location') {
+                    $location->delete();
+                } else {
+                    $location->forceFill(Arr::only($data, ['map_id', 'x', 'y']))->save();
+                }
                 $result['updated']['npcs'][] = $npc->id;
             }
         }

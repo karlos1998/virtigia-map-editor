@@ -72,6 +72,7 @@ class DraftChangeSetTool extends VirtigiaTool
                         'assign_dialog_to_npc',
                         'place_npc',
                         'move_npc_location',
+                        'remove_npc_location',
                         'create_base_item',
                         'clone_base_item',
                         'update_base_item',
@@ -119,7 +120,7 @@ class DraftChangeSetTool extends VirtigiaTool
                     ])),
                     'data' => $schema->object([
                         'name' => $schema->string(),
-                        'location_id' => $schema->integer()->min(1)->description('move_npc_location: one existing location owned by top-level npc_id.'),
+                        'location_id' => $schema->integer()->min(1)->description('move_npc_location/remove_npc_location: one existing location owned by top-level npc_id. Removal requires only location_id and expected_map_id/expected_x/expected_y.'),
                         'expected_map_id' => $schema->integer()->min(1),
                         'expected_x' => $schema->integer()->min(0),
                         'expected_y' => $schema->integer()->min(0),
