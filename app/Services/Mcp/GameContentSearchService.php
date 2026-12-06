@@ -705,6 +705,7 @@ class GameContentSearchService
                 'auto_start_dialog' => 'boolean; starts the assigned dialog automatically when the player enters range',
                 'auto_start_dialog_range' => 'positive tile range for automatic start',
             ],
+            'npc_location_move' => ['operation' => 'move_npc_location', 'npc_id' => 'existing placed NPC ID', 'data' => ['location_id', 'expected_map_id', 'expected_x', 'expected_y', 'map_id', 'x', 'y'], 'behavior' => 'Moves only one existing location, preserving all other occurrences and NPC settings. Destination must be walkable and unoccupied in the final change set. Supports atomic swaps with other moved NPC locations or transitions.'],
             'supported_authoring' => [
                 'quests and automatic kill/time/next-day progress',
                 'dialog graph patches and all node/rule/action fields described above',

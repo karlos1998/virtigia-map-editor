@@ -89,6 +89,7 @@ class VirtigiaContentServerTest extends TestCase
         $this->assertContains('rename_map', $operationTypes);
         $this->assertContains('update_map_image', $operationTypes);
         $this->assertContains('create_hotel', $operationTypes);
+        $this->assertContains('move_npc_location', $operationTypes);
     }
 
     public function test_protected_resource_metadata_points_to_virtigia_oauth(): void
@@ -1315,6 +1316,95 @@ class VirtigiaContentServerTest extends TestCase
             $this->assertSame($effects, $node->refresh()->action_data['effects']);
             $this->assertSame($focus, $node->action_data['focus']);
         } finally {
+            DynamicModel::clearGlobalConnection();
+        }
+    }
+
+    public function test_npc_location_move_supports_guarded_atomic_door_swap_and_revert(): void
+    {
+        app(McpWorldService::class)->use('test');
+        $map = $this->createMap('NPC move MCP', 16, 16);
+        $map->update(['col' => str_repeat('0', 256)]);
+        $baseNpc = BaseNpc::query()->create(['name' => 'NPC move MCP', 'src' => 'test/mcp.gif', 'lvl' => 1, 'category' => 'NPC', 'profession' => 'w']);
+        $npc = Npc::query()->create(['base_npc_id' => $baseNpc->id, 'enabled' => true]);
+        $location = $npc->locations()->create(['map_id' => $map->id, 'x' => 11, 'y' => 8]);
+        $other = $npc->locations()->create(['map_id' => $map->id, 'x' => 3, 'y' => 3]);
+        $door = Door::query()->create(['map_id' => $map->id, 'x' => 11, 'y' => 9, 'go_map_id' => $map->id, 'go_x' => 2, 'go_y' => 9, 'min_lvl' => 3, 'max_lvl' => 20]);
+        $return = Door::query()->create(['map_id' => $map->id, 'x' => 2, 'y' => 9, 'go_map_id' => $map->id, 'go_x' => 11, 'go_y' => 9]);
+        try {
+            $user = User::factory()->create();
+            $service = app(AiChangeSetService::class);
+            $move = ['type' => 'move_npc_location', 'npc_id' => $npc->id, 'data' => ['location_id' => $location->id, 'expected_map_id' => $map->id, 'expected_x' => 11, 'expected_y' => 8, 'map_id' => $map->id, 'x' => 11, 'y' => 9]];
+            $this->assertFalse($service->validateOperations([$move])['valid']);
+            $swap = [$move, ['type' => 'update_map_transition', 'transition_id' => $door->id, 'data' => ['source_y' => 8]], ['type' => 'update_map_transition', 'transition_id' => $return->id, 'data' => ['destination_y' => 8]]];
+            $this->assertTrue($service->validateOperations(array_reverse($swap))['valid']);
+            $draft = $service->draft($user, 'test', 'Atomic NPC and door swap', null, $swap);
+            $this->assertSame(8, (int) $location->fresh()->y);
+            $service->apply($user, $draft->id, 1);
+            $this->assertSame(9, (int) $location->fresh()->y);
+            $this->assertSame(8, (int) $door->fresh()->y);
+            $this->assertSame(8, (int) $return->fresh()->go_y);
+            $this->assertSame(3, (int) $door->fresh()->min_lvl);
+            $this->assertSame(20, (int) $door->fresh()->max_lvl);
+            $this->assertSame(3, (int) $other->fresh()->x);
+            $this->assertSame(3, (int) $other->fresh()->y);
+            $this->assertCount(2, $npc->fresh()->locations);
+            $service->revert($user, $draft->id);
+            $this->assertSame(8, (int) $location->fresh()->y);
+            $this->assertSame(9, (int) $door->fresh()->y);
+            $this->assertSame(9, (int) $return->fresh()->go_y);
+
+            $move['data']['x'] = 5;
+            $move['data']['y'] = 5;
+            foreach ([['x' => -1], ['x' => 16], ['map_id' => 99999999], ['location_id' => $other->id], ['expected_y' => 7], ['x' => 3, 'y' => 3], ['x' => 11, 'y' => 9], ['unrecognized' => 1]] as $invalid) {
+                $operation = $move;
+                $operation['data'] = array_replace($move['data'], $invalid);
+                $this->assertFalse($service->validateOperations([$operation])['valid'], json_encode($invalid));
+            }
+            $wrongOwner = $move;
+            $wrongOwner['npc_id'] = 99999999;
+            $this->assertFalse($service->validateOperations([$wrongOwner])['valid']);
+            $this->assertFalse($service->validateOperations([$move, $move])['valid']);
+            $map->update(['col' => substr_replace(str_repeat('0', 256), '1', 5 * 16 + 5, 1)]);
+            $this->assertFalse($service->validateOperations([$move])['valid']);
+            $map->update(['col' => str_repeat('0', 256)]);
+            $stale = $service->draft($user, 'test', 'Stale move', null, [$move]);
+            $location->update(['y' => 7]);
+            try {
+                $service->apply($user, $stale->id, 1);
+                $this->fail('Stale position must be rejected.');
+            } catch (ValidationException $exception) {
+                $this->assertStringContainsString('zmieniła', implode(' ', $exception->validator->errors()->all()));
+            }
+            $this->assertSame(7, (int) $location->fresh()->y);
+            $location->update(['y' => 8]);
+            $occupied = $service->draft($user, 'test', 'Occupied after draft', null, [$move]);
+            $other->update(['x' => 5, 'y' => 5]);
+            try {
+                $service->apply($user, $occupied->id, 1);
+                $this->fail('New destination occupant must be rejected.');
+            } catch (ValidationException $exception) {
+                $this->assertStringContainsString('zajęte', implode(' ', $exception->validator->errors()->all()));
+            }
+            $this->assertSame(8, (int) $location->fresh()->y);
+            $other->update(['x' => 3, 'y' => 3]);
+            $guardedRevert = $service->draft($user, 'test', 'Guarded revert', null, [$move]);
+            $service->apply($user, $guardedRevert->id, 1);
+            $other->update(['x' => 4]);
+            try {
+                $service->revert($user, $guardedRevert->id);
+                $this->fail('Revert must preserve later edits of other locations.');
+            } catch (ValidationException $exception) {
+                $this->assertStringContainsString('później edytowana', implode(' ', $exception->validator->errors()->all()));
+            }
+            $this->assertSame(4, (int) $other->fresh()->x);
+        } finally {
+            $npc->locations()->delete();
+            $npc->delete();
+            $door->delete();
+            $return->delete();
+            $baseNpc->delete();
+            $map->delete();
             DynamicModel::clearGlobalConnection();
         }
     }

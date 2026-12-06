@@ -11,7 +11,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 
-#[Description('Validate and save a previewable Virtigia content change set. This never changes game-world data. Supports copy_map_bundle for cross-world map, asset, NPC and transition copying, same-world clone_map, create_hotel with assigned room entrances, map creation, renaming, image replacement and collisions, BaseNPC creation from supplied graphics, directed transitions, quests, dialogs, placed NPCs, BaseItems including clones with new outfit uploads, shops and loot. In profession nodes set each option label to its exact enum code (w, p, m, b, t, h), once per code.')]
+#[Description('Validate and save a previewable Virtigia content change set. This never changes game-world data. Supports copy_map_bundle for cross-world map, asset, NPC and transition copying, same-world clone_map, create_hotel with assigned room entrances, map creation, renaming, image replacement and collisions, BaseNPC creation from supplied graphics, directed transitions, quests, dialogs, placed NPCs and guarded single-location NPC moves, BaseItems including clones with new outfit uploads, shops and loot. In profession nodes set each option label to its exact enum code (w, p, m, b, t, h), once per code.')]
 class DraftChangeSetTool extends VirtigiaTool
 {
     protected string $name = 'draft_change_set';
@@ -71,6 +71,7 @@ class DraftChangeSetTool extends VirtigiaTool
                         'patch_dialog',
                         'assign_dialog_to_npc',
                         'place_npc',
+                        'move_npc_location',
                         'create_base_item',
                         'clone_base_item',
                         'update_base_item',
@@ -116,6 +117,13 @@ class DraftChangeSetTool extends VirtigiaTool
                     ])),
                     'data' => $schema->object([
                         'name' => $schema->string(),
+                        'location_id' => $schema->integer()->min(1)->description('move_npc_location: one existing location owned by top-level npc_id.'),
+                        'expected_map_id' => $schema->integer()->min(1),
+                        'expected_x' => $schema->integer()->min(0),
+                        'expected_y' => $schema->integer()->min(0),
+                        'map_id' => $schema->integer()->min(1)->description('move_npc_location destination map. Supply x and y plus required expected_map_id/expected_x/expected_y guards.'),
+                        'x' => $schema->integer()->min(0),
+                        'y' => $schema->integer()->min(0),
                         'expected_src' => $schema->string()->description('Required current map graphic path for update_map_image. Supply image_data_uri with exactly the existing map pixel dimensions.'),
                         'expected_name' => $schema->string()->description('Optional current name to verify when using rename_map.'),
                         'steps' => $schema->array()->items($schema->object([

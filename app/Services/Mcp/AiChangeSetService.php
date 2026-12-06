@@ -62,6 +62,7 @@ class AiChangeSetService
         'patch_dialog',
         'assign_dialog_to_npc',
         'place_npc',
+        'move_npc_location',
         'create_base_item',
         'clone_base_item',
         'update_base_item',
@@ -392,6 +393,9 @@ class AiChangeSetService
         $plannedBaseNpcLoots = [];
         $plannedTransitionTiles = [];
         $touchedTransitionIds = [];
+        $movingLocationIds = $this->movingLocationIds($operations);
+        $movingTransitionIds = $this->movingTransitionIds($operations);
+        $touchedLocationIds = [];
 
         foreach ($operations as $index => $operation) {
             $type = $operation['type'];
@@ -541,6 +545,10 @@ class AiChangeSetService
                 $this->validateDialogReference($operation, $dialogKeys, $prefix, $errors);
             }
 
+            if ($type === 'move_npc_location') {
+                $this->validateNpcLocationMove($operation, $movingLocationIds, $movingTransitionIds, $plannedTransitionTiles, $touchedLocationIds, $prefix, $errors);
+            }
+
             if ($type === 'place_npc') {
                 $this->validateBaseNpcReference($operation, $baseNpcKeys, $prefix, $errors);
 
@@ -588,6 +596,8 @@ class AiChangeSetService
                     $plannedMaps,
                     $plannedTransitionTiles,
                     $touchedTransitionIds,
+                    $movingLocationIds,
+                    $movingTransitionIds,
                     $prefix,
                     $errors,
                 );
@@ -1805,6 +1815,81 @@ class AiChangeSetService
         }
     }
 
+    /** @param array<int, array<string, mixed>> $operations @return array<int, int> */
+    private function movingLocationIds(array $operations): array
+    {
+        return array_map('intval', array_column(array_column(array_filter($operations, fn (array $operation): bool => $operation['type'] === 'move_npc_location'), 'data'), 'location_id'));
+    }
+
+    /** @param array<int, array<string, mixed>> $operations @return array<int, int> */
+    private function movingTransitionIds(array $operations): array
+    {
+        return array_map('intval', array_column(array_filter($operations, fn (array $operation): bool => in_array($operation['type'], ['update_map_transition', 'delete_map_transition'], true)), 'transition_id'));
+    }
+
+    /**
+     * @param  array<string, mixed>  $operation
+     * @param  array<int, int>  $movingLocationIds
+     * @param  array<int, int>  $movingTransitionIds
+     * @param  array<int, string>  $plannedTiles
+     * @param  array<int, int>  $touchedLocationIds
+     * @param  array<int, string>  $errors
+     */
+    private function validateNpcLocationMove(array $operation, array $movingLocationIds, array $movingTransitionIds, array &$plannedTiles, array &$touchedLocationIds, string $prefix, array &$errors): void
+    {
+        $data = $operation['data'] ?? [];
+        $fields = ['location_id', 'expected_map_id', 'expected_x', 'expected_y', 'map_id', 'x', 'y'];
+        $validator = Validator::make(['npc_id' => $operation['npc_id'] ?? null, 'data' => $data], [
+            'npc_id' => ['required', 'integer', 'min:1'],
+            'data' => ['required', 'array:'.implode(',', $fields)],
+            'data.location_id' => ['required', 'integer', 'min:1'],
+            'data.expected_map_id' => ['required', 'integer', 'min:1'],
+            'data.expected_x' => ['required', 'integer', 'min:0'],
+            'data.expected_y' => ['required', 'integer', 'min:0'],
+            'data.map_id' => ['required', 'integer', 'min:1'],
+            'data.x' => ['required', 'integer', 'min:0'],
+            'data.y' => ['required', 'integer', 'min:0'],
+        ]);
+        if ($validator->fails()) {
+            foreach ($validator->errors()->all() as $message) {
+                $errors[] = "{$prefix}: {$message}";
+            }
+
+            return;
+        }
+        $location = NpcLocation::query()->where('npc_id', $operation['npc_id'])->find($data['location_id']);
+        if ($location === null) {
+            $errors[] = "{$prefix}: lokalizacja nie należy do wskazanego NPC.";
+
+            return;
+        }
+        if (in_array((int) $location->id, $touchedLocationIds, true)) {
+            $errors[] = "{$prefix}: lokalizacja jest przesuwana więcej niż raz.";
+        }
+        $touchedLocationIds[] = (int) $location->id;
+        foreach (['map_id', 'x', 'y'] as $field) {
+            if ((int) $location->{$field} !== (int) $data['expected_'.$field]) {
+                $errors[] = "{$prefix}: lokalizacja NPC zmieniła się od przygotowania szkicu.";
+            }
+        }
+        $map = GameMap::query()->find($data['map_id']);
+        if ($map === null || $data['x'] >= $map->x || $data['y'] >= $map->y) {
+            $errors[] = "{$prefix}: pozycja docelowa wykracza poza istniejącą mapę.";
+
+            return;
+        }
+        if (substr((string) $map->col, (int) $data['y'] * (int) $map->x + (int) $data['x'], 1) !== '0') {
+            $errors[] = "{$prefix}: pole docelowe NPC jest zablokowane kolizją.";
+        }
+        $tile = "id:{$map->id}:{$data['x']}:{$data['y']}";
+        $occupiedNpc = NpcLocation::query()->where('map_id', $map->id)->where('x', $data['x'])->where('y', $data['y'])->whereNotIn('id', $movingLocationIds)->exists();
+        $occupiedDoor = Door::query()->where('map_id', $map->id)->where('x', $data['x'])->where('y', $data['y'])->whereNotIn('id', $movingTransitionIds)->exists();
+        if ($occupiedNpc || $occupiedDoor || in_array($tile, $plannedTiles, true)) {
+            $errors[] = "{$prefix}: pole docelowe NPC jest zajęte.";
+        }
+        $plannedTiles[] = $tile;
+    }
+
     /**
      * @param  array<int, string>  $itemKeys
      * @param  array<int, string>  $plannedTransitionTiles
@@ -1817,6 +1902,8 @@ class AiChangeSetService
         array $plannedMaps,
         array &$plannedTransitionTiles,
         array &$touchedTransitionIds,
+        array $movingLocationIds,
+        array $movingTransitionIds,
         string $prefix,
         array &$errors,
     ): void {
@@ -1909,8 +1996,10 @@ class AiChangeSetService
                 ->where('x', $sourceX)
                 ->where('y', $sourceY)
                 ->when($transition, fn ($query) => $query->where('id', '!=', $transition->id))
+                ->whereNotIn('id', $movingTransitionIds)
                 ->exists();
             $occupiedByNpc = $sourceMapId !== null && NpcLocation::query()
+                ->whereNotIn('id', $movingLocationIds)
                 ->where('map_id', $sourceMapId)
                 ->where('x', $sourceX)
                 ->where('y', $sourceY)
@@ -2033,6 +2122,30 @@ class AiChangeSetService
             $result['map_bundle'] = true;
 
             return [$result, $before, $this->snapshotTouchedEntities($result)];
+        }
+
+        $movingLocationIds = $this->movingLocationIds($operations);
+        if ($movingLocationIds !== []) {
+            $locations = NpcLocation::query()->whereKey($movingLocationIds)->orderBy('id')->lockForUpdate()->get();
+            Npc::query()->whereKey($locations->pluck('npc_id'))->orderBy('id')->lockForUpdate()->get();
+            $mapIds = array_merge($locations->pluck('map_id')->all(), array_column(array_column(array_filter($operations, fn (array $operation): bool => $operation['type'] === 'move_npc_location'), 'data'), 'map_id'));
+            GameMap::query()->whereKey($mapIds)->orderBy('id')->lockForUpdate()->get();
+            Door::query()->whereKey($this->movingTransitionIds($operations))->orderBy('id')->lockForUpdate()->get();
+            $validation = $this->validateOperations($operations);
+            if (! $validation['valid']) {
+                throw ValidationException::withMessages(['operations' => $validation['errors']]);
+            }
+            foreach ($operations as $operation) {
+                if ($operation['type'] !== 'move_npc_location') {
+                    continue;
+                }
+                $data = $operation['data'];
+                $location = $locations->firstWhere('id', $data['location_id']);
+                $npc = Npc::query()->findOrFail($operation['npc_id']);
+                $before['npcs'][(string) $npc->id] ??= $this->snapshotNpc($npc);
+                $location->forceFill(Arr::only($data, ['map_id', 'x', 'y']))->save();
+                $result['updated']['npcs'][] = $npc->id;
+            }
         }
 
         foreach ($operations as $operation) {
