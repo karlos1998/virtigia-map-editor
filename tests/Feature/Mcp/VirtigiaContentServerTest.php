@@ -89,6 +89,7 @@ class VirtigiaContentServerTest extends TestCase
         $this->assertContains('rename_map', $operationTypes);
         $this->assertContains('update_map_image', $operationTypes);
         $this->assertContains('create_hotel', $operationTypes);
+        $this->assertContains('replace_hotel_rooms', $operationTypes);
         $this->assertContains('move_npc_location', $operationTypes);
     }
 
@@ -1316,6 +1317,89 @@ class VirtigiaContentServerTest extends TestCase
             $this->assertSame($effects, $node->refresh()->action_data['effects']);
             $this->assertSame($focus, $node->action_data['focus']);
         } finally {
+            DynamicModel::clearGlobalConnection();
+        }
+    }
+
+    public function test_hotel_room_replacement_preserves_retained_ids_and_is_guarded_and_reversible(): void
+    {
+        app(McpWorldService::class)->use('test');
+        $map = $this->createMap('Hotel replacement MCP', 32, 32);
+        $hotel = Hotel::query()->create(['name' => 'Hotel replacement MCP', 'currency' => 'gold', 'period' => 'month']);
+        $foreign = Hotel::query()->create(['name' => 'Other hotel replacement MCP', 'currency' => 'gold', 'period' => 'month']);
+        $item = BaseItem::query()->create(['name' => 'Hotel replacement key MCP', 'src' => 'items/test/key.png', 'stats' => '', 'cl' => 0, 'pr' => 0, 'edited_manually' => true, 'attributes' => [], 'rarity' => 'common', 'category' => 'keys', 'price' => 0, 'currency' => 'unset']);
+        $doors = collect(range(0, 35))->map(fn (int $i) => Door::query()->create(['map_id' => $map->id, 'x' => $i % 32, 'y' => intdiv($i, 32), 'go_map_id' => $map->id, 'go_x' => 1, 'go_y' => 1]));
+        $old = $doors->take(2)->map(fn (Door $door) => HotelRoom::query()->create(['hotel_id' => $hotel->id, 'door_id' => $door->id, 'base_item_id' => $item->id, 'price' => 100]));
+        $foreignRoom = HotelRoom::query()->create(['hotel_id' => $foreign->id, 'door_id' => $doors->last()->id, 'base_item_id' => $item->id, 'price' => 100]);
+        try {
+            $user = User::factory()->create();
+            $service = app(AiChangeSetService::class);
+            $definitions = $doors->slice(2, 33)->prepend($doors->first())->map(fn (Door $door): array => ['transition_id' => $door->id, 'item_id' => $item->id, 'price' => 200])->values()->all();
+            $operation = ['type' => 'replace_hotel_rooms', 'hotel_id' => $hotel->id, 'data' => ['expected_room_ids' => $old->pluck('id')->all(), 'rooms' => $definitions]];
+            $draft = $service->draft($user, 'test', 'Replace hotel rooms', null, [$operation]);
+            $this->assertSame(2, $hotel->rooms()->count());
+            $applied = $service->apply($user, $draft->id, 1);
+            $this->assertSame(34, $hotel->rooms()->count());
+            $this->assertSame(200, (int) $old->first()->fresh()->price);
+            $this->assertNull($old->last()->fresh());
+            $this->assertSame('gold', $hotel->fresh()->currency->value);
+            $this->assertSame('month', $hotel->fresh()->period->value);
+            $this->assertSame(1, $foreign->rooms()->count());
+            $service->revert($user, $applied->id);
+            $this->assertSame($old->pluck('id')->all(), $hotel->rooms()->orderBy('id')->pluck('id')->all());
+            $this->assertSame(100, (int) $old->first()->fresh()->price);
+
+            $duplicate = $operation;
+            $duplicate['data']['rooms'][] = $definitions[0];
+            $this->assertFalse($service->validateOperations([$duplicate])['valid']);
+            $foreignDoor = $operation;
+            $foreignDoor['data']['rooms'] = [['transition_id' => $foreignRoom->door_id, 'item_id' => $item->id, 'price' => 1]];
+            $this->assertFalse($service->validateOperations([$foreignDoor])['valid']);
+            $duplicateIds = $operation;
+            $duplicateIds['data']['expected_room_ids'][] = $old->first()->id;
+            $this->assertFalse($service->validateOperations([$duplicateIds])['valid']);
+            $staleIds = $operation;
+            $staleIds['data']['expected_room_ids'] = [];
+            $this->assertFalse($service->validateOperations([$staleIds])['valid']);
+            $missingHotel = $operation;
+            $missingHotel['hotel_id'] = 99999999;
+            $this->assertFalse($service->validateOperations([$missingHotel])['valid']);
+
+            $stale = $service->draft($user, 'test', 'Stale hotel rooms', null, [$operation]);
+            $old->first()->update(['price' => 101]);
+            try {
+                $service->apply($user, $stale->id, 1);
+                $this->fail('Concurrent price edits must be rejected.');
+            } catch (ValidationException $exception) {
+                $this->assertStringContainsString('zmieniła', implode(' ', $exception->validator->errors()->all()));
+            }
+            $this->assertSame(101, (int) $old->first()->fresh()->price);
+            $old->first()->update(['price' => 100]);
+            $clear = $operation;
+            $clear['data']['rooms'] = [];
+            $clearDraft = $service->draft($user, 'test', 'Clear hotel rooms', null, [$clear]);
+            $service->apply($user, $clearDraft->id, 1);
+            $this->assertSame(0, $hotel->rooms()->count());
+            $service->revert($user, $clearDraft->id);
+            $this->assertSame($old->pluck('id')->all(), $hotel->rooms()->orderBy('id')->pluck('id')->all());
+
+            $guard = $service->draft($user, 'test', 'Guard hotel rollback', null, [$operation]);
+            $service->apply($user, $guard->id, 1);
+            $old->first()->update(['price' => 999]);
+            try {
+                $service->revert($user, $guard->id);
+                $this->fail('Later edits must block rollback.');
+            } catch (ValidationException $exception) {
+                $this->assertStringContainsString('później edytowana', implode(' ', $exception->validator->errors()->all()));
+            }
+            $this->assertSame(999, (int) $old->first()->fresh()->price);
+        } finally {
+            HotelRoom::query()->whereIn('hotel_id', [$hotel->id, $foreign->id])->delete();
+            $hotel->delete();
+            $foreign->delete();
+            Door::query()->where('map_id', $map->id)->delete();
+            $item->forceDelete();
+            $map->delete();
             DynamicModel::clearGlobalConnection();
         }
     }

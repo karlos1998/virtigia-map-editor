@@ -72,6 +72,7 @@ class AiChangeSetService
         'copy_map_bundle',
         'clone_map',
         'create_hotel',
+        'replace_hotel_rooms',
         'update_map_image',
         'rename_map',
         'update_map_collisions',
@@ -149,6 +150,10 @@ class AiChangeSetService
 
         if (data_get($changeSet->validation, 'map_bundle.fingerprint') !== data_get($validation, 'map_bundle.fingerprint')) {
             throw ValidationException::withMessages(['operations' => 'Pakiet źródłowy zmienił się od utworzenia szkicu. Przygotuj nowy szkic.']);
+        }
+
+        if (data_get($changeSet->validation, 'hotel_room_fingerprint') !== data_get($validation, 'hotel_room_fingerprint')) {
+            throw ValidationException::withMessages(['operations' => 'Lista pokoi hotelu zmieniła się od przygotowania szkicu.']);
         }
 
         $claimed = AiChangeSet::query()->whereKey($changeSetId)
@@ -236,6 +241,14 @@ class AiChangeSetService
             foreach (Npc::query()->whereIn('id', data_get($result, 'created.npcs', []))->get() as $npc) {
                 $npc->locations()->delete();
                 $npc->delete();
+            }
+
+            foreach (data_get($before, 'hotel_room_sets', []) as $hotelId => $rooms) {
+                HotelRoom::query()->where('hotel_id', $hotelId)->delete();
+                foreach ($rooms as $attributes) {
+                    $room = new HotelRoom;
+                    $room->forceFill($attributes)->save();
+                }
             }
 
             foreach (data_get($before, 'npcs', []) as $snapshot) {
@@ -376,6 +389,37 @@ class AiChangeSetService
                 'warnings' => $plan['warnings'],
                 'map_bundle' => $plan['summary'] + ['fingerprint' => $plan['fingerprint']],
             ];
+        }
+
+        if (in_array('replace_hotel_rooms', array_column($operations, 'type'), true)) {
+            if (count($operations) !== 1) {
+                return ['valid' => false, 'errors' => ['replace_hotel_rooms wymaga osobnego szkicu.'], 'warnings' => []];
+            }
+            $operation = reset($operations);
+            $data = $operation['data'] ?? [];
+            $validator = Validator::make($operation, [
+                'hotel_id' => ['required', 'integer', 'min:1'],
+                'data' => ['required', 'array:expected_room_ids,rooms'],
+                'data.expected_room_ids' => ['present', 'array', 'list'],
+                'data.expected_room_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+            ]);
+            $errors = $validator->errors()->all();
+            $hotel = $validator->passes() ? Hotel::query()->find($operation['hotel_id']) : null;
+            $currentRooms = [];
+            if ($hotel === null) {
+                $errors[] = 'hotel_id musi wskazywać istniejący hotel.';
+            } else {
+                $currentRooms = HotelRoom::query()->where('hotel_id', $hotel->id)->orderBy('id')->get()->map->getAttributes()->all();
+                $expected = array_map('intval', $data['expected_room_ids']);
+                sort($expected);
+                if ($expected !== array_column($currentRooms, 'id')) {
+                    $errors[] = 'Lista pokoi hotelu zmieniła się od przygotowania szkicu.';
+                }
+                $references = [];
+                $this->validateHotelOperation(['name' => $hotel->name, 'currency' => $hotel->currency->value, 'period' => $hotel->period->value, 'rooms' => $data['rooms'] ?? null], [], [], $references, 'Wymiana pokoi', $errors, (int) $hotel->id);
+            }
+
+            return ['valid' => $errors === [], 'errors' => $errors, 'warnings' => [], 'hotel_room_fingerprint' => hash('sha256', $this->canonicalJson($currentRooms))];
         }
 
         $questKeys = [];
@@ -1756,12 +1800,13 @@ class AiChangeSetService
         array &$hotelDoorReferences,
         string $prefix,
         array &$errors,
+        ?int $replacedHotelId = null,
     ): void {
         $validator = Validator::make($data, [
             'name' => ['required', 'string', 'min:3', 'max:100'],
             'currency' => ['required', Rule::enum(BaseItemCurrency::class)->except(BaseItemCurrency::UNSET)],
             'period' => ['required', Rule::enum(HotelPeriod::class)],
-            'rooms' => ['required', 'array', 'list', 'min:1', 'max:30'],
+            'rooms' => [$replacedHotelId === null ? 'required' : 'present', 'array', 'list', 'min:'.($replacedHotelId === null ? 1 : 0), 'max:'.($replacedHotelId === null ? 30 : 200)],
             'rooms.*' => ['required', 'array:transition_id,transition_key,item_id,item_key,price'],
             'rooms.*.transition_id' => ['sometimes', 'integer', 'min:1'],
             'rooms.*.transition_key' => ['sometimes', 'string'],
@@ -1792,7 +1837,7 @@ class AiChangeSetService
 
             $reference = $doorId !== null ? 'id:'.(int) $doorId : 'key:'.$doorKey;
             if (in_array($reference, $hotelDoorReferences, true)
-                || ($doorId !== null && HotelRoom::query()->where('door_id', $doorId)->exists())) {
+                || ($doorId !== null && HotelRoom::query()->where('door_id', $doorId)->when($replacedHotelId !== null, fn ($query) => $query->where('hotel_id', '!=', $replacedHotelId))->exists())) {
                 $errors[] = "{$roomPrefix}: drzwi są już przypisane do pokoju hotelowego.";
             }
             $hotelDoorReferences[] = $reference;
@@ -2120,6 +2165,36 @@ class AiChangeSetService
 
             $result['created'] = array_replace($result['created'], $this->mapBundles->copy($plan, $world, $uploadedMapCopyAssets));
             $result['map_bundle'] = true;
+
+            return [$result, $before, $this->snapshotTouchedEntities($result)];
+        }
+
+        if ($firstOperation['type'] === 'replace_hotel_rooms') {
+            $hotel = Hotel::query()->lockForUpdate()->findOrFail($firstOperation['hotel_id']);
+            $currentRooms = HotelRoom::query()->where('hotel_id', $hotel->id)->orderBy('id')->lockForUpdate()->get();
+            $validation = $this->validateOperations($operations);
+            if (! $validation['valid'] || $validation['hotel_room_fingerprint'] !== data_get($changeSet->validation, 'hotel_room_fingerprint')) {
+                throw ValidationException::withMessages(['operations' => $validation['errors'] ?: ['Lista pokoi hotelu zmieniła się od przygotowania szkicu.']]);
+            }
+            $before['hotel_room_sets'][(string) $hotel->id] = $currentRooms->map->getAttributes()->all();
+            $result['updated']['hotel_room_hotels'] = [$hotel->id];
+            $keptIds = [];
+            foreach ($firstOperation['data']['rooms'] as $roomData) {
+                $door = Door::query()->lockForUpdate()->findOrFail($roomData['transition_id']);
+                if (HotelRoom::query()->where('door_id', $door->id)->where('hotel_id', '!=', $hotel->id)->lockForUpdate()->first() !== null) {
+                    throw ValidationException::withMessages(['operations' => 'Drzwi są już przypisane do innego hotelu.']);
+                }
+                $room = $currentRooms->firstWhere('door_id', $door->id);
+                $attributes = ['hotel_id' => $hotel->id, 'door_id' => $door->id, 'base_item_id' => $roomData['item_id'], 'price' => $roomData['price']];
+                if ($room === null) {
+                    $room = $this->hotels->createRoom($hotel, Arr::except($attributes, ['hotel_id']));
+                    $result['created']['hotel_rooms'][] = $room->id;
+                } else {
+                    $room->forceFill($attributes)->save();
+                }
+                $keptIds[] = $room->id;
+            }
+            HotelRoom::query()->where('hotel_id', $hotel->id)->whereNotIn('id', $keptIds)->delete();
 
             return [$result, $before, $this->snapshotTouchedEntities($result)];
         }
@@ -2899,7 +2974,7 @@ class AiChangeSetService
         }
 
         $hotelSnapshots = [];
-        $hotelIds = data_get($result, 'created.hotels', []);
+        $hotelIds = array_values(array_unique(array_merge(data_get($result, 'created.hotels', []), data_get($result, 'updated.hotel_room_hotels', []))));
         if ($hotelIds !== []) {
             $hotelSnapshots['hotels'] = Hotel::query()->whereKey($hotelIds)
                 ->with(['rooms' => fn ($rooms) => $rooms->orderBy('id'), 'rooms.door'])

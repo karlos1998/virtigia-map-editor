@@ -81,6 +81,7 @@ class DraftChangeSetTool extends VirtigiaTool
                         'copy_map_bundle',
                         'clone_map',
                         'create_hotel',
+                        'replace_hotel_rooms',
                         'update_map_image',
                         'rename_map',
                         'update_map_collisions',
@@ -93,6 +94,7 @@ class DraftChangeSetTool extends VirtigiaTool
                     'dialog_id' => $schema->integer()->min(1),
                     'quest_id' => $schema->integer()->min(1)->description('Existing quest ID for patch_quest.'),
                     'dialog_key' => $schema->string(),
+                    'hotel_id' => $schema->integer()->min(1)->description('Existing hotel for standalone replace_hotel_rooms.'),
                     'npc_id' => $schema->integer()->min(1),
                     'base_npc_id' => $schema->integer()->min(1),
                     'base_npc_key' => $schema->string()->description('Temporary key of a BaseNPC created earlier in this change set.'),
@@ -156,6 +158,7 @@ class DraftChangeSetTool extends VirtigiaTool
                         'price' => $schema->integer()->min(0),
                         'currency' => $schema->string(),
                         'period' => $schema->string()->enum(['week', 'month', 'year'])->description('Rental period for create_hotel.'),
+                        'expected_room_ids' => $schema->array()->items($schema->integer()->min(1))->description('replace_hotel_rooms: exact current room IDs, required even when empty. Rooms omitted from the replacement are removed; retained doors keep their room IDs.'),
                         'rooms' => $schema->array()->items($schema->object([
                             'transition_id' => $schema->integer()->min(1),
                             'transition_key' => $schema->string(),

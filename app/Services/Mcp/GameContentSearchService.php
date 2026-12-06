@@ -706,6 +706,7 @@ class GameContentSearchService
                 'auto_start_dialog_range' => 'positive tile range for automatic start',
             ],
             'npc_location_move' => ['operation' => 'move_npc_location', 'npc_id' => 'existing placed NPC ID', 'data' => ['location_id', 'expected_map_id', 'expected_x', 'expected_y', 'map_id', 'x', 'y'], 'behavior' => 'Moves only one existing location, preserving all other occurrences and NPC settings. Destination must be walkable and unoccupied in the final change set. Supports atomic swaps with other moved NPC locations or transitions.'],
+            'hotel_room_replacement' => ['operation' => 'replace_hotel_rooms', 'standalone' => true, 'hotel_id' => 'existing hotel', 'data' => ['expected_room_ids' => 'exact current room IDs', 'rooms' => '0-200 entries with existing transition_id, item_id and price'], 'behavior' => 'Preserves hotel, currency, period and dialogs. Retained entrances keep room IDs. Omitted rooms are removed and their existing rental keys cease to match. New rooms follow supplied insertion order. Guarded and reversible.'],
             'supported_authoring' => [
                 'quests and automatic kill/time/next-day progress',
                 'dialog graph patches and all node/rule/action fields described above',
