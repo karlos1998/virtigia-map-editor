@@ -22,7 +22,7 @@ class SetDynamicModelConnection
         $world = session('world');
 
         if (! $world) {
-            return response()->redirectToRoute('login');
+            return redirect()->guest(route('login'));
         }
 
         $template = $this->connectionResolver->resolve((string) $world);
@@ -30,7 +30,7 @@ class SetDynamicModelConnection
         if ($template === null) {
             $request->session()->forget('world');
 
-            return response()->redirectToRoute('login');
+            return redirect()->guest(route('login'));
         }
 
         $this->connectionResolver->registerTemplateConnection($template);

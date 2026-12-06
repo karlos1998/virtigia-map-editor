@@ -39,7 +39,7 @@ class LoginController extends Controller
 
         Auth::getSession()->put('world', $connectionResolver->defaultWorldSlug());
 
-        return to_route('dashboard');
+        return redirect()->intended(route('dashboard'));
     }
 
     public function logout()
