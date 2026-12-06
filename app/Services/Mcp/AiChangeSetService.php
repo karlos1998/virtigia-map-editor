@@ -71,6 +71,7 @@ class AiChangeSetService
         'copy_map_bundle',
         'clone_map',
         'create_hotel',
+        'update_map_image',
         'rename_map',
         'update_map_collisions',
         'create_base_npc',
@@ -291,6 +292,10 @@ class AiChangeSetService
                 ->each(fn (BaseItem $baseItem) => $baseItem->forceDelete());
         });
 
+        if (data_get($changeSet->result, 'map_image_assets', []) !== []) {
+            Storage::disk('s3')->delete($changeSet->result['map_image_assets']);
+        }
+
         $changeSet->update([
             'status' => AiChangeSet::STATUS_REVERTED,
             'reverted_at' => now(),
@@ -459,6 +464,20 @@ class AiChangeSetService
 
             if (in_array($type, ['create_dialog', 'replace_dialog', 'patch_dialog'], true)) {
                 $this->validateHotelNodeReferences($data, $hotelKeys, $prefix, $errors);
+            }
+
+            if ($type === 'update_map_image') {
+                $map = is_int($operation['map_id'] ?? null) ? GameMap::query()->find($operation['map_id']) : null;
+                $imageInfo = $this->decodedImageInfo($data['image_data_uri'] ?? null, ['image/png', 'image/jpeg']);
+                if ($map === null || $imageInfo !== [(int) $map->x * 32, (int) $map->y * 32]) {
+                    $errors[] = "{$prefix}: podaj istniejący map_id i PNG/JPEG o dokładnych wymiarach mapy.";
+                }
+                if (! is_string($data['expected_src'] ?? null) || $map?->src !== $data['expected_src']) {
+                    $errors[] = "{$prefix}: expected_src musi odpowiadać aktualnej grafice mapy.";
+                }
+                if (array_diff(array_keys($data), ['image_data_uri', 'expected_src']) !== []) {
+                    $errors[] = "{$prefix}: nieobsługiwane pola aktualizacji grafiki.";
+                }
             }
 
             if ($type === 'rename_map') {
@@ -2066,7 +2085,7 @@ class AiChangeSetService
         }
 
         foreach ($operations as $operation) {
-            if (! in_array($operation['type'], ['rename_map', 'update_map_collisions'], true)) {
+            if (! in_array($operation['type'], ['rename_map', 'update_map_collisions', 'update_map_image'], true)) {
                 continue;
             }
 
@@ -2076,6 +2095,20 @@ class AiChangeSetService
                 $result['updated']['maps'][] = $map->id;
             }
             $data = $operation['data'];
+            if ($operation['type'] === 'update_map_image') {
+                if ($map->src !== $data['expected_src']) {
+                    throw ValidationException::withMessages(['operations' => 'Grafika mapy zmieniła się od przygotowania szkicu.']);
+                }
+                $assetsBefore = count($uploadedMapCopyAssets);
+                $this->mapService->replaceImageForWorld($map, $data['image_data_uri'], $world, $uploadedMapCopyAssets);
+                $result['map_image_assets'] = array_merge(
+                    $result['map_image_assets'] ?? [],
+                    array_slice($uploadedMapCopyAssets, $assetsBefore),
+                );
+
+                continue;
+            }
+
             if ($operation['type'] === 'rename_map') {
                 if (isset($data['expected_name']) && $map->name !== $data['expected_name']) {
                     throw ValidationException::withMessages(['operations' => 'Aktualna nazwa mapy różni się od expected_name.']);

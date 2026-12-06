@@ -11,7 +11,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 
-#[Description('Validate and save a previewable Virtigia content change set. This never changes game-world data. Supports copy_map_bundle for cross-world map, asset, NPC and transition copying, same-world clone_map, create_hotel with assigned room entrances, map creation, renaming and collisions, BaseNPC creation from supplied graphics, directed transitions, quests, dialogs, placed NPCs, BaseItems including clones with new outfit uploads, shops and loot. In profession nodes set each option label to its exact enum code (w, p, m, b, t, h), once per code.')]
+#[Description('Validate and save a previewable Virtigia content change set. This never changes game-world data. Supports copy_map_bundle for cross-world map, asset, NPC and transition copying, same-world clone_map, create_hotel with assigned room entrances, map creation, renaming, image replacement and collisions, BaseNPC creation from supplied graphics, directed transitions, quests, dialogs, placed NPCs, BaseItems including clones with new outfit uploads, shops and loot. In profession nodes set each option label to its exact enum code (w, p, m, b, t, h), once per code.')]
 class DraftChangeSetTool extends VirtigiaTool
 {
     protected string $name = 'draft_change_set';
@@ -80,6 +80,7 @@ class DraftChangeSetTool extends VirtigiaTool
                         'copy_map_bundle',
                         'clone_map',
                         'create_hotel',
+                        'update_map_image',
                         'rename_map',
                         'update_map_collisions',
                         'create_base_npc',
@@ -94,7 +95,7 @@ class DraftChangeSetTool extends VirtigiaTool
                     'npc_id' => $schema->integer()->min(1),
                     'base_npc_id' => $schema->integer()->min(1),
                     'base_npc_key' => $schema->string()->description('Temporary key of a BaseNPC created earlier in this change set.'),
-                    'map_id' => $schema->integer()->min(1)->description('Existing map ID for rename_map or update_map_collisions.'),
+                    'map_id' => $schema->integer()->min(1)->description('Existing map ID for rename_map, update_map_image or update_map_collisions.'),
                     'map_key' => $schema->string()->description('Temporary key of a map created earlier in this change set.'),
                     'item_id' => $schema->integer()->min(1)->description('Existing BaseItem ID.'),
                     'item_key' => $schema->string()->description('Temporary key of a BaseItem created or cloned earlier in this change set.'),
@@ -115,6 +116,7 @@ class DraftChangeSetTool extends VirtigiaTool
                     ])),
                     'data' => $schema->object([
                         'name' => $schema->string(),
+                        'expected_src' => $schema->string()->description('Required current map graphic path for update_map_image. Supply image_data_uri with exactly the existing map pixel dimensions.'),
                         'expected_name' => $schema->string()->description('Optional current name to verify when using rename_map.'),
                         'steps' => $schema->array()->items($schema->object([
                             'key' => $schema->string()->description('Required for a step in create_quest.'),

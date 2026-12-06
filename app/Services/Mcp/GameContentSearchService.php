@@ -710,6 +710,7 @@ class GameContentSearchService
                 'dialog graph patches and all node/rule/action fields described above',
                 'existing shop/hotel assignment inside dialog nodes',
                 'renaming existing maps without changing their IDs',
+                'update_map_image with map_id, data.expected_src and data.image_data_uri; PNG/JPEG dimensions must exactly match the map',
                 'same-world map cloning and hotel creation with directed room entrances and key BaseItems',
                 'camera focus using existing NPC locations or coordinates',
                 'new maps from supplied PNG/JPEG graphics and exact row-major collision editing',

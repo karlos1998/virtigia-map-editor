@@ -87,6 +87,7 @@ class VirtigiaContentServerTest extends TestCase
         $this->assertContains('copy_map_bundle', $operationTypes);
         $this->assertContains('clone_map', $operationTypes);
         $this->assertContains('rename_map', $operationTypes);
+        $this->assertContains('update_map_image', $operationTypes);
         $this->assertContains('create_hotel', $operationTypes);
     }
 
@@ -271,6 +272,55 @@ class VirtigiaContentServerTest extends TestCase
                     $this->assertFalse($service->validateOperations([$operation])['valid']);
                 }
             }
+        } finally {
+            DynamicModel::clearGlobalConnection();
+        }
+    }
+
+    public function test_map_graphic_can_be_replaced_and_reverted_preserving_original_assets_and_collisions(): void
+    {
+        $disk = Storage::fake('s3');
+        app(McpWorldService::class)->use('test');
+
+        try {
+            $user = \App\Models\User::factory()->create();
+            $map = $this->createMap('Korytarz', 2, 2);
+            $map->forceFill(['col' => '1001', 'thumbnail_src' => 'test/old-thumbnail.png'])->save();
+            $oldSource = $map->src;
+            $oldThumbnail = $map->thumbnail_src;
+            $disk->put('img/locations/'.$oldSource, 'original');
+            $disk->put('img/locations/'.$oldThumbnail, 'original thumbnail');
+            $service = app(AiChangeSetService::class);
+            $operation = [
+                'type' => 'update_map_image',
+                'map_id' => $map->id,
+                'data' => ['expected_src' => $oldSource, 'image_data_uri' => $this->imageDataUri(64, 64)],
+            ];
+            $invalidSize = $operation;
+            $invalidSize['data']['image_data_uri'] = $this->imageDataUri(32, 64);
+            $this->assertFalse($service->validateOperations([$invalidSize])['valid']);
+            $invalidSource = $operation;
+            $invalidSource['data']['expected_src'] = 'another-map.png';
+            $this->assertFalse($service->validateOperations([$invalidSource])['valid']);
+
+            $changeSet = $service->draft($user, 'test', 'Drzwi korytarza', null, [$operation]);
+            $this->assertSame($oldSource, $map->fresh()->src);
+            $applied = $service->apply($user, $changeSet->id, 1);
+            $map->refresh();
+            $this->assertSame('1001', $map->col);
+            $this->assertNotSame($oldSource, $map->src);
+            $this->assertNotSame($oldThumbnail, $map->thumbnail_src);
+            $newAssets = $applied->result['map_image_assets'];
+            $this->assertCount(2, $newAssets);
+            $disk->assertExists($newAssets);
+            $disk->assertExists(['img/locations/'.$oldSource, 'img/locations/'.$oldThumbnail]);
+
+            $service->revert($user, $changeSet->id);
+            $this->assertSame($oldSource, $map->fresh()->src);
+            $this->assertSame($oldThumbnail, $map->fresh()->thumbnail_src);
+            $this->assertSame('1001', $map->fresh()->col);
+            $disk->assertMissing($newAssets);
+            $disk->assertExists(['img/locations/'.$oldSource, 'img/locations/'.$oldThumbnail]);
         } finally {
             DynamicModel::clearGlobalConnection();
         }

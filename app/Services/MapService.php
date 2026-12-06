@@ -283,6 +283,34 @@ final class MapService extends BaseService
         $this->thumbnailService->generateThumbnail($map);
     }
 
+    public function replaceImageForWorld(Map $map, string $image, string $world, array &$uploadedAssets): void
+    {
+        $contents = base64_decode(substr($image, strpos($image, ',') + 1), true);
+        $info = $contents === false ? false : @getimagesizefromstring($contents);
+        if ($info === false || ! in_array($info['mime'], ['image/png', 'image/jpeg'], true)
+            || $info[0] !== $map->x * 32 || $info[1] !== $map->y * 32) {
+            throw ValidationException::withMessages(['image' => 'Grafika musi mieć dokładne wymiary mapy i format PNG albo JPEG.']);
+        }
+
+        $extension = $info['mime'] === 'image/png' ? 'png' : 'jpg';
+        $name = 'mcp-image-'.\Illuminate\Support\Str::uuid().'.'.$extension;
+        $src = $world.'/'.$name;
+        $uploadedAssets[] = 'img/locations/'.$src;
+        $this->assetService->store('img/locations/'.$world.'/', $contents, $name);
+        $map->update(['src' => $src]);
+        $oldThumbnail = $map->thumbnail_src;
+        try {
+            if (! $this->thumbnailService->generateThumbnail($map, $world)
+                || ! Storage::disk('s3')->exists('img/locations/'.$map->thumbnail_src)) {
+                throw new \RuntimeException('Nie udało się utworzyć miniatury mapy.');
+            }
+        } finally {
+            if ($map->thumbnail_src && $map->thumbnail_src !== $oldThumbnail) {
+                $uploadedAssets[] = 'img/locations/'.$map->thumbnail_src;
+            }
+        }
+    }
+
     public function updateTeleportLocked(Map $map, bool $isTeleportLocked): void
     {
         $map->update(['is_teleport_locked' => $isTeleportLocked]);
