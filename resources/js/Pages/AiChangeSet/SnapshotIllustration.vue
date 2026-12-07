@@ -10,7 +10,14 @@ const version = ref<'before' | 'after'>('after');
 const snapshot = computed(() => (version.value === 'after' ? props.after : props.before));
 const dialogs = computed(() => Object.values(snapshot.value.dialogs ?? {}) as any[]);
 const quests = computed(() => Object.values(snapshot.value.quests ?? {}) as any[]);
-const maps = computed(() => [...Object.values(snapshot.value.maps ?? {}), ...(snapshot.value.map_bundle?.maps ?? [])] as any[]);
+const maps = computed(
+    () =>
+        [
+            ...new Map(
+                [...(snapshot.value.map_bundle?.maps ?? []), ...Object.values(snapshot.value.maps ?? {})].map((map: any) => [map.id, map])
+            ).values()
+        ] as any[]
+);
 const nodes = (dialog: any) =>
     (dialog.nodes ?? []).map((node: any, index: number) => ({
         id: String(node.id),
