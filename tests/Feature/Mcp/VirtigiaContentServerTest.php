@@ -703,6 +703,30 @@ class VirtigiaContentServerTest extends TestCase
         });
     }
 
+    public function test_map_bundle_trims_only_zero_padding_outside_map_bounds(): void
+    {
+        $this->withMapBundleReplacement(function ($service, $user, $operation, $map, $outside, $npc, $source): void {
+            foreach ([2, 4, 16] as $padding) {
+                $source->table('maps')->where('id', $map->id)->update(['col' => '0100'.str_repeat('0', $padding)]);
+                $validation = $service->validateOperations([$operation]);
+                $this->assertTrue($validation['valid'], implode(' ', $validation['errors']));
+                $this->assertStringContainsString('końca kolizji', implode(' ', $validation['warnings']));
+            }
+            foreach (['01000001', '010', '010x'] as $invalid) {
+                $source->table('maps')->where('id', $map->id)->update(['col' => $invalid]);
+                $validation = $service->validateOperations([$operation]);
+                $this->assertFalse($validation['valid']);
+                $this->assertStringContainsString('nieprawidłową kolizję', implode(' ', $validation['errors']));
+            }
+            $source->table('maps')->where('id', $map->id)->update(['col' => '01000000']);
+            $draft = $service->draft($user, 'test', 'Normalizacja starej kolizji', null, [$operation]);
+            $service->apply($user, $draft->id, $draft->revision);
+            $this->assertSame('0100', $map->fresh()->col);
+            $this->assertSame('01000000', $source->table('maps')->where('id', $map->id)->value('col'));
+            $service->revert($user, $draft->id);
+        });
+    }
+
     public function test_map_bundle_can_still_revert_legacy_snapshot_shape(): void
     {
         $this->withMapBundleReplacement(function ($service, $user, $operation, $map): void {

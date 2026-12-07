@@ -116,9 +116,12 @@ class MapBundleCopyService
             $row = Arr::only($map->getAttributes(), [...$map->getFillable(), 'id', 'thumbnail_src', 'welcome']);
             $length = $map->x * $map->y;
             $collision = (string) $map->col;
-            if (strlen($collision) === $length + 2 && str_ends_with($collision, '00')) {
+            $paddingLength = strlen($collision) - $length;
+            if ($length > 0 && $paddingLength > 0 && strspn(substr($collision, $length), '0') === $paddingLength) {
                 $collision = substr($collision, 0, $length);
-                $warnings[] = "Mapa {$map->id}: usunięto dwa nadmiarowe zera z końca kolizji.";
+                $warnings[] = $paddingLength === 2
+                    ? "Mapa {$map->id}: usunięto dwa nadmiarowe zera z końca kolizji."
+                    : "Mapa {$map->id}: usunięto {$paddingLength} nadmiarowych zer z końca kolizji.";
             }
             if ($length < 1 || strlen($collision) !== $length || strspn($collision, '01') !== $length) {
                 $this->reject("Mapa {$map->id} ma nieprawidłową kolizję.");
