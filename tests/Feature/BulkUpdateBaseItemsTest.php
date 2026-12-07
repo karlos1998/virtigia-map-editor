@@ -85,7 +85,7 @@ class BulkUpdateBaseItemsTest extends TestCase
         $response = $this->bulkUpdate([
             'item_ids' => [1, 2],
             'operation' => 'binding',
-            'value' => 'isPermanentlyBounded',
+            'value' => 'PERMANENTLY_BOUND',
             'enabled' => null,
             'attribute_key' => null,
             'attribute_paths' => [],
@@ -102,6 +102,7 @@ class BulkUpdateBaseItemsTest extends TestCase
         foreach ([1, 2] as $itemId) {
             $attributes = $this->baseItemAttributes($itemId);
 
+            $this->assertSame('PERMANENTLY_BOUND', $attributes['binding']);
             $this->assertTrue($attributes['isPermanentlyBounded']);
             $this->assertArrayNotHasKey('isBoundToOwner', $attributes);
             $this->assertArrayNotHasKey('isBindsAfterEquip', $attributes);
@@ -268,8 +269,37 @@ class BulkUpdateBaseItemsTest extends TestCase
         ])->assertRedirect();
 
         $this->assertArrayNotHasKey('isBoundToOwner', $this->baseItemAttributes(1));
+        $this->assertArrayNotHasKey('binding', $this->baseItemAttributes(1));
         $this->assertArrayNotHasKey('openAuction', $this->baseItemAttributes(1));
         $this->assertArrayNotHasKey('openAuction', $this->baseItemAttributes(2));
+    }
+
+    public function test_it_rejects_legacy_binding_values(): void
+    {
+        $this->bulkUpdate([
+            'item_ids' => [1],
+            'operation' => 'binding',
+            'value' => 'isBoundToOwner',
+        ])->assertSessionHasErrors('value');
+    }
+
+    public function test_clearing_any_binding_key_clears_the_whole_binding(): void
+    {
+        DB::connection($this->worldConnection)->table('base_items')->where('id', 1)->update([
+            'attributes' => json_encode([
+                'needLevel' => 10,
+                'binding' => 'BOUND',
+                'isBoundToOwner' => true,
+            ]),
+        ]);
+
+        $this->bulkUpdate([
+            'item_ids' => [1],
+            'operation' => 'clear_attributes',
+            'attribute_paths' => ['attributes:binding'],
+        ])->assertRedirect();
+
+        $this->assertSame(['needLevel' => 10], $this->baseItemAttributes(1));
     }
 
     public function test_it_sets_and_clears_specific_currency_price(): void

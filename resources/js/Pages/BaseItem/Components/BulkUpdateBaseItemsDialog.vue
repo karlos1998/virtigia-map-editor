@@ -87,9 +87,9 @@ const form = useForm({
 
 const bindingOptions: DropdownOption[] = [
     { label: 'Usuń związanie', value: 'none' },
-    { label: 'Związany z właścicielem', value: 'isBoundToOwner' },
-    { label: 'Związany z właścicielem na stałe', value: 'isPermanentlyBounded' },
-    { label: 'Wiąże po założeniu', value: 'isBindsAfterEquip' },
+    { label: 'Związany z właścicielem', value: 'BOUND' },
+    { label: 'Związany z właścicielem na stałe', value: 'PERMANENTLY_BOUND' },
+    { label: 'Wiąże po założeniu', value: 'BINDS_ON_EQUIP' },
 ];
 
 const legendaryOptions = computed(() => [

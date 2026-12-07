@@ -5,6 +5,7 @@ namespace App\Http\Requests;
 use App\Enums\BaseItemCategory;
 use App\Enums\BaseItemCurrency;
 use App\Enums\BaseItemRarity;
+use App\Enums\ItemBinding;
 use App\Enums\LegendaryBonus;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Enum;
@@ -69,9 +70,7 @@ class BulkUpdateBaseItemsRequest extends CurrentWorldRequest
             'value' => match ($operation) {
                 'binding' => ['required', Rule::in([
                     'none',
-                    'isBoundToOwner',
-                    'isPermanentlyBounded',
-                    'isBindsAfterEquip',
+                    ...array_map(fn (ItemBinding $binding): string => $binding->value, ItemBinding::cases()),
                 ])],
                 'boolean_attribute' => ['required', Rule::in(self::BOOLEAN_ATTRIBUTES)],
                 'category' => ['required', new Enum(BaseItemCategory::class)],

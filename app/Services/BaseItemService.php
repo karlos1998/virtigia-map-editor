@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\BaseItemCategory;
 use App\Enums\BaseItemCurrency;
 use App\Enums\BaseItemRarity;
+use App\Enums\ItemBinding;
 use App\Enums\LegendaryBonus;
 use App\Enums\Profession;
 use App\Http\Resources\BaseItemResource;
@@ -413,15 +414,9 @@ final class BaseItemService extends BaseService
             ->whereIn('id', $payload['item_ids'])
             ->get();
         $pricesByItemId = collect($payload['prices'] ?? [])->keyBy('item_id');
-        $bindingAttributes = [
-            'isBoundToOwner',
-            'isPermanentlyBounded',
-            'isBindsAfterEquip',
-        ];
 
         return $this->baseItemModel->getConnection()->transaction(function () use (
             $baseItems,
-            $bindingAttributes,
             $payload,
             $pricesByItemId,
         ): int {
@@ -431,17 +426,10 @@ final class BaseItemService extends BaseService
                 $value = $payload['value'] ?? null;
 
                 if ($operation === 'binding') {
-                    $attributes = $baseItem->attributes ?? [];
-
-                    foreach ($bindingAttributes as $bindingAttribute) {
-                        unset($attributes[$bindingAttribute]);
-                    }
-
-                    if ($value !== 'none') {
-                        $attributes[$value] = true;
-                    }
-
-                    $updates['attributes'] = $attributes === [] ? null : $attributes;
+                    $updates['attributes'] = ItemBinding::apply(
+                        $baseItem->attributes,
+                        $value === 'none' ? null : ItemBinding::from($value),
+                    );
                 }
 
                 if ($operation === 'boolean_attribute') {
@@ -539,7 +527,13 @@ final class BaseItemService extends BaseService
 
         foreach ($attributePaths as $attributePath) {
             [$column, $key] = explode(':', $attributePath, 2);
-            unset($attributeColumns[$column][$key]);
+            // The binding lives in several keys; clearing one of them alone would let it be restored from another.
+            $keys = $column === 'attributes' && in_array($key, ItemBinding::attributeKeys(), true)
+                ? ItemBinding::attributeKeys()
+                : [$key];
+            foreach ($keys as $clearedKey) {
+                unset($attributeColumns[$column][$clearedKey]);
+            }
             $changedColumns[$column] = true;
         }
 

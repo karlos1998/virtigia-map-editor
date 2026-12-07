@@ -18,9 +18,8 @@ export interface AdditionalAttribute extends BaseItemAttributeOption {
 }
 
 export const commonOwnershipAttributes: BooleanAttribute[] = [
-    {key: 'isBoundToOwner', label: 'Związany z właścicielem'},
-    {key: 'isBindsAfterEquip', label: 'Wiąże po założeniu'},
-    {key: 'isPermanentlyBounded', label: 'Związany z właścicielem na stałe'},
+    // One `binding` attribute (BINDS_ON_EQUIP / BOUND / PERMANENTLY_BOUND), set with the bulk "binding" operation.
+    {key: 'binding', label: 'Wiązanie z właścicielem'},
 ];
 
 export const descriptionAttribute: AdditionalAttribute = {

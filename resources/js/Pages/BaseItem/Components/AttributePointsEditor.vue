@@ -488,7 +488,7 @@ function updateAttributeValue(attributeName: string, value: number, isManual: bo
  * Get current value for a boolean attribute
  */
 function getBooleanAttributeValue(attributeKey: string): boolean {
-    return form.value?.attributes?.[attributeKey] || false;
+    return Boolean(form.value?.attributes?.[attributeKey]);
 }
 
 /**
