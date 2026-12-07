@@ -1014,6 +1014,8 @@ class VirtigiaContentServerTest extends TestCase
                     'data' => [
                         'name' => 'Lepszy miecz MCP',
                         'rarity' => 'unique',
+                        'attribute_points' => [],
+                        'manual_attribute_points' => [],
                         'attributes_patch' => ['physicalDamage' => 120],
                         'remove_attributes' => ['obsoleteBonus'],
                     ],
@@ -1022,6 +1024,8 @@ class VirtigiaContentServerTest extends TestCase
                     'type' => 'update_base_item',
                     'item_id' => $sourceItem->id,
                     'data' => [
+                        'attribute_points' => [],
+                        'manual_attribute_points' => [],
                         'attributes_patch' => ['physicalDamage' => 110],
                     ],
                 ],
@@ -1035,6 +1039,8 @@ class VirtigiaContentServerTest extends TestCase
                         'price' => 0,
                         'currency' => 'unset',
                         'attributes' => ['description' => 'Nagroda z testowego zadania'],
+                        'attribute_points' => [],
+                        'manual_attribute_points' => [],
                         'image_data_uri' => $this->itemImageDataUri(),
                     ],
                 ],
@@ -1090,6 +1096,10 @@ class VirtigiaContentServerTest extends TestCase
 
             $item = BaseItem::query()->findOrFail($itemId);
             $clonedItem = BaseItem::query()->findOrFail($clonedItemId);
+            foreach ([$item, $clonedItem, $sourceItem->fresh()] as $savedItem) {
+                $this->assertSame('{}', $savedItem->getRawOriginal('attribute_points'));
+                $this->assertSame('{}', $savedItem->getRawOriginal('manual_attribute_points'));
+            }
             Storage::disk('s3')->assertExists('img/'.$item->src);
             $this->assertSame('items/test/source.png', $clonedItem->src);
             $this->assertSame(120, $clonedItem->attributes['physicalDamage']);

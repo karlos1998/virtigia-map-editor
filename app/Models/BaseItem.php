@@ -71,7 +71,29 @@ class BaseItem extends DynamicModel
     {
         static::saving(function (BaseItem $baseItem): void {
             $baseItem->setAttribute('attributes', ItemBinding::normalize($baseItem->getAttribute('attributes')));
+
+            foreach (['attribute_points', 'manual_attribute_points'] as $field) {
+                $value = $baseItem->getAttributes()[$field] ?? null;
+                if (is_string($value) && json_decode($value) === []) {
+                    $baseItem->setAttribute($field, (object) []);
+                }
+            }
         });
+    }
+
+    /**
+     * Keep empty JSON arrays distinct from objects when detecting point allocation changes.
+     */
+    public function originalIsEquivalent(mixed $key): bool
+    {
+        if (in_array($key, ['attribute_points', 'manual_attribute_points'], true)
+            && ($this->attributes[$key] ?? null) === '{}'
+            && is_string($this->original[$key] ?? null)
+            && json_decode($this->original[$key]) === []) {
+            return false;
+        }
+
+        return parent::originalIsEquivalent($key);
     }
 
     public function stackValue(): int
