@@ -93,7 +93,7 @@ class BaseItemIndexAttributeFilterTest extends TestCase
                 'edited_manually' => false,
                 'attributes' => json_encode([
                     'description' => 'Przedmiot wzmacnia leczenie po walce.',
-                    'legendaryBon' => ['angelTouchHealingChance', 5],
+                    'legendaryBonuses' => [['type' => 'angelTouchHealingChance', 'value' => 5], ['type' => 'superCriticalHitChance', 'value' => 10]],
                     'combatFlee' => true,
                 ]),
                 'attribute_points' => null,
@@ -118,7 +118,7 @@ class BaseItemIndexAttributeFilterTest extends TestCase
                 'edited_manually' => false,
                 'attributes' => json_encode([
                     'description' => 'Przedmiot zwiększa siłę ataku.',
-                    'legendaryBon' => ['pushBack', 8],
+                    'legendaryBonuses' => [['type' => 'pushBack', 'value' => 8]],
                 ]),
                 'attribute_points' => null,
                 'manual_attribute_points' => null,
@@ -269,6 +269,18 @@ class BaseItemIndexAttributeFilterTest extends TestCase
             ->has('items.data', 1)
             ->where('items.data.0.id', 10)
             ->where('filters.description', 'leczenie'));
+    }
+
+    public function test_it_finds_any_of_several_legendary_bonuses(): void
+    {
+        $this
+            ->actingAs($this->makeUser())
+            ->withSession(['world' => 'retro'])
+            ->get(route('base-items.index', ['legendary_bonus' => 'superCriticalHitChance']))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page): Assert => $page
+                ->has('items.data', 1)
+                ->where('items.data.0.id', 10));
     }
 
     public function test_it_filters_base_items_by_legendary_bonus_attribute(): void

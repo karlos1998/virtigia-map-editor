@@ -8,6 +8,7 @@ import { onMounted, ref, computed, watch } from 'vue';
 import {useToast} from "primevue";
 import axios from "axios";
 import AttributePointsEditor from './Components/AttributePointsEditor.vue';
+import type { LegendaryBonusOption } from './Components/BaseItemAdvancedFilters.vue';
 import CommonItemAttributesEditor from './Components/CommonItemAttributesEditor.vue';
 import { useDialog } from 'primevue/usedialog';
 import EditShopNodeDialog from '@/Pages/Dialog/Modals/EditShopNodeDialog.vue';
@@ -24,6 +25,7 @@ import { useLayout } from '@/layout/composables/layout';
 
 const props = defineProps<{
     baseItem: BaseItemWithRelations,
+    legendaryBonusOptions: LegendaryBonusOption[],
 }>();
 
 const { isDarkTheme } = useLayout();
@@ -647,6 +649,7 @@ const clearCurrency = () => {
                     <AttributePointsEditor
                         v-model="form"
                         :base-item="baseItem"
+                        :legendary-bonus-options="legendaryBonusOptions"
                         @scale-result-changed="handleScaleResultChanged"
                     />
                 </TabPanel>

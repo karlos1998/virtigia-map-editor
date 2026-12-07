@@ -120,7 +120,7 @@ const dialogHeader = computed(() => ({
     category: 'Ustaw kategorię',
     clear_attributes: 'Wyczyść atrybuty',
     currency: 'Ustaw walutę',
-    legendary_bonus: 'Ustaw bonus legendarny',
+    legendary_bonus: 'Ustaw bonus legendarny (zastępuje obecne)',
     lifespan: 'Ustaw termin ważności',
     name: 'Zmień nazwy',
     price: 'Przelicz wartość',

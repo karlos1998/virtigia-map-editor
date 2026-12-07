@@ -63,12 +63,39 @@ class RemoteItemBindingMigrationTest extends TestCase
         $migration->up();
         $migration->up();
 
-        $this->assertSame(['description' => 'Żółw', 'binding' => 'BOUND', 'isBoundToOwner' => true], $this->attributes(1));
-        $this->assertSame(['binding' => 'PERMANENTLY_BOUND', 'isPermanentlyBounded' => true], $this->attributes(2));
-        $this->assertSame(['binding' => 'BINDS_ON_EQUIP', 'isBindsAfterEquip' => true], $this->attributes(3));
+        $this->assertSame(['description' => 'Żółw', 'binding' => 'BOUND'], $this->attributes(1));
+        $this->assertSame(['binding' => 'PERMANENTLY_BOUND'], $this->attributes(2));
+        $this->assertSame(['binding' => 'BINDS_ON_EQUIP'], $this->attributes(3));
         $this->assertSame(['needLevel' => 10], $this->attributes(4));
         $this->assertNull(DB::table('base_items')->where('id', 5)->value('attributes'));
-        $this->assertSame(['isBoundToOwner' => false], $this->attributes(6));
+        $this->assertNull(DB::table('base_items')->where('id', 6)->value('attributes'));
+    }
+
+    public function test_phase_two_removes_legacy_binding_flags_and_rewrites_legendary_bonus(): void
+    {
+        DB::table('base_items')->insert([
+            ['id' => 1, 'attributes' => json_encode(['binding' => 'BOUND', 'isBoundToOwner' => true, 'description' => 'Żółw'], JSON_UNESCAPED_UNICODE)],
+            ['id' => 2, 'attributes' => json_encode(['isPermanentlyBounded' => true, 'isBindsAfterEquip' => true])],
+            ['id' => 3, 'attributes' => json_encode(['isBoundToOwner' => false])],
+            ['id' => 4, 'attributes' => json_encode(['legendaryBon' => ['pushBack', '8'], 'needLevel' => 10])],
+            ['id' => 5, 'attributes' => json_encode(['legendaryBon' => ['glareChanceAfterGetHit', 5]])],
+            ['id' => 6, 'attributes' => json_encode(['legendaryBonuses' => [['type' => 'pushBack', 'value' => 8]], 'needLevel' => 10])],
+            ['id' => 7, 'attributes' => json_encode(['isBindPermanentlyAfterBuy' => true, 'needLevel' => 1])],
+            ['id' => 8, 'attributes' => null],
+        ]);
+
+        $migration = require database_path('migrations/remote/2026_12_07_210000_finish_item_attributes_phase_two_on_base_items.php');
+        $migration->up();
+        $migration->up();
+
+        $this->assertSame(['description' => 'Żółw', 'binding' => 'BOUND'], $this->attributes(1));
+        $this->assertSame(['binding' => 'PERMANENTLY_BOUND'], $this->attributes(2));
+        $this->assertNull(DB::table('base_items')->where('id', 3)->value('attributes'));
+        $this->assertSame(['legendaryBonuses' => [['type' => 'pushBack', 'value' => 8]], 'needLevel' => 10], $this->attributes(4));
+        $this->assertNull(DB::table('base_items')->where('id', 5)->value('attributes'), 'unknown legendary bonus types are dropped');
+        $this->assertSame(['legendaryBonuses' => [['type' => 'pushBack', 'value' => 8]], 'needLevel' => 10], $this->attributes(6));
+        $this->assertSame(['needLevel' => 1], $this->attributes(7));
+        $this->assertNull(DB::table('base_items')->where('id', 8)->value('attributes'));
     }
 
     /**

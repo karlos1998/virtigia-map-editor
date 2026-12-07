@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\BaseItemCategory;
 use App\Enums\BaseItemCurrency;
 use App\Enums\ItemBinding;
+use App\Enums\LegendaryBonus;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Laravel\Scout\Engines\MeilisearchEngine;
@@ -70,7 +71,7 @@ class BaseItem extends DynamicModel
     protected static function booted(): void
     {
         static::saving(function (BaseItem $baseItem): void {
-            $baseItem->setAttribute('attributes', ItemBinding::normalize($baseItem->getAttribute('attributes')));
+            $baseItem->setAttribute('attributes', LegendaryBonus::normalize(ItemBinding::normalize($baseItem->getAttribute('attributes'))));
 
             foreach (['attribute_points', 'manual_attribute_points'] as $field) {
                 $value = $baseItem->getAttributes()[$field] ?? null;

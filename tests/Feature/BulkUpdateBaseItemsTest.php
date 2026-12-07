@@ -103,7 +103,7 @@ class BulkUpdateBaseItemsTest extends TestCase
             $attributes = $this->baseItemAttributes($itemId);
 
             $this->assertSame('PERMANENTLY_BOUND', $attributes['binding']);
-            $this->assertTrue($attributes['isPermanentlyBounded']);
+            $this->assertArrayNotHasKey('isPermanentlyBounded', $attributes);
             $this->assertArrayNotHasKey('isBoundToOwner', $attributes);
             $this->assertArrayNotHasKey('isBindsAfterEquip', $attributes);
         }
@@ -354,14 +354,14 @@ class BulkUpdateBaseItemsTest extends TestCase
             'value' => 'pushBack',
         ])->assertRedirect();
 
-        $this->assertSame(['pushBack', 8], $this->baseItemAttributes(1)['legendaryBon']);
+        $this->assertSame([['type' => 'pushBack', 'value' => 8]], $this->baseItemAttributes(1)['legendaryBonuses']);
         $this->bulkUpdate([
             'item_ids' => [1],
             'operation' => 'legendary_bonus',
             'value' => 'none',
         ])->assertRedirect();
-        $this->assertArrayNotHasKey('legendaryBon', $this->baseItemAttributes(1));
-        $this->assertSame(['pushBack', 8], $this->baseItemAttributes(2)['legendaryBon']);
+        $this->assertArrayNotHasKey('legendaryBonuses', $this->baseItemAttributes(1));
+        $this->assertSame([['type' => 'pushBack', 'value' => 8]], $this->baseItemAttributes(2)['legendaryBonuses']);
     }
 
     public function test_it_sets_and_clears_item_lifespan_attributes(): void

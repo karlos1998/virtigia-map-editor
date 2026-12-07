@@ -5,8 +5,8 @@ namespace App\Enums;
 /**
  * Binding of an item to its owner, stored as the single `binding` attribute (no attribute = unbound).
  *
- * Until phase 2 of the attributes refactor (virtigia-engine docs/item-attributes-refactor.md) the matching legacy
- * boolean flag is written next to it, so an older engine image still reads the binding after a rollback.
+ * The legacy boolean flags (`isBoundToOwner`, ...) are only read to convert old input; saving a base item
+ * replaces them with `binding`.
  */
 enum ItemBinding: string
 {
@@ -83,23 +83,27 @@ enum ItemBinding: string
 
         if ($binding !== null) {
             $attributes[self::ATTRIBUTE] = $binding->value;
-            $attributes[$binding->legacyFlag()] = true;
         }
 
         return $attributes === [] ? null : $attributes;
     }
 
     /**
-     * Rewrites any binding (new attribute or legacy flags) into the canonical form. Attributes without a binding
-     * are returned unchanged.
+     * Rewrites any binding (new attribute or legacy flags) into the single `binding` attribute. Attributes without
+     * any binding key are returned unchanged.
      *
      * @param  array<string, mixed>|null  $attributes
      * @return array<string, mixed>|null
      */
     public static function normalize(?array $attributes): ?array
     {
+        $bindingKeys = array_intersect_key($attributes ?? [], array_flip(self::attributeKeys()));
+        if ($bindingKeys === []) {
+            return $attributes;
+        }
+
         $binding = self::fromAttributes($attributes);
-        if ($binding === null) {
+        if ($binding !== null && $bindingKeys === [self::ATTRIBUTE => $binding->value]) {
             return $attributes;
         }
 

@@ -106,7 +106,7 @@ const clearAttributeGroups = computed(() => {
     [...booleanAttributes, ...additionalAttributes].forEach(attribute => uniqueAttributes.set(attribute.key, attribute.label));
     uniqueAttributes.set('needLevel', 'Wymagany poziom');
     uniqueAttributes.set('needProfessions', 'Wymagane profesje');
-    uniqueAttributes.set('legendaryBon', 'Bonus legendarny');
+    uniqueAttributes.set('legendaryBonuses', 'Bonusy legendarne');
 
     return [
         {

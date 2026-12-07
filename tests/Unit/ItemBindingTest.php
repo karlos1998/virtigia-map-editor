@@ -23,12 +23,15 @@ class ItemBindingTest extends TestCase
         $this->assertNull(ItemBinding::fromAttributes(null));
     }
 
-    public function test_normalize_writes_binding_with_one_legacy_flag_and_keeps_other_attributes(): void
+    public function test_normalize_replaces_legacy_flags_with_binding_and_keeps_other_attributes(): void
     {
         $this->assertSame(
-            ['needLevel' => 5, 'binding' => 'PERMANENTLY_BOUND', 'isPermanentlyBounded' => true],
+            ['needLevel' => 5, 'binding' => 'PERMANENTLY_BOUND'],
             ItemBinding::normalize(['needLevel' => 5, 'isBindsAfterEquip' => true, 'isPermanentlyBounded' => true]),
         );
+        $this->assertSame(['binding' => 'BOUND'], ItemBinding::normalize(['binding' => 'BOUND', 'isBoundToOwner' => true]));
+        $this->assertSame(['needLevel' => 5], ItemBinding::normalize(['needLevel' => 5, 'isBoundToOwner' => false]));
+        $this->assertSame(['binding' => 'BOUND', 'needLevel' => 5], ItemBinding::normalize(['binding' => 'BOUND', 'needLevel' => 5]));
         $this->assertSame(['needLevel' => 5], ItemBinding::normalize(['needLevel' => 5]));
         $this->assertNull(ItemBinding::normalize(null));
     }

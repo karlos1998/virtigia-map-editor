@@ -173,6 +173,24 @@ final class BaseItemService extends BaseService
     }
 
     /**
+     * Items whose `legendaryBonuses` list has an entry of the given type. MySQL matches the object inside the
+     * array; SQLite (tests) cannot, so it walks the list with json_each.
+     */
+    private function whereHasLegendaryBonus(Builder $query, string $type): void
+    {
+        if ($query->getConnection()->getDriverName() === 'sqlite') {
+            $query->whereRaw(
+                "exists (select 1 from json_each(base_items.attributes, '$.".LegendaryBonus::ATTRIBUTE."') where json_extract(json_each.value, '$.type') = ?)",
+                [$type],
+            );
+
+            return;
+        }
+
+        $query->whereJsonContains('base_items.attributes->'.LegendaryBonus::ATTRIBUTE, [['type' => $type]]);
+    }
+
+    /**
      * @param  array{description?: string|null, legendary_bonus?: string|null, attribute_keys?: array<int, string>, shop_ids?: array<int, int>}  $filters
      */
     private function applyFilters(Builder $query, array $filters): void
@@ -187,7 +205,7 @@ final class BaseItemService extends BaseService
         }
 
         if ($legendaryBonus !== '') {
-            $query->whereJsonContains('base_items.attributes->legendaryBon', $legendaryBonus);
+            $this->whereHasLegendaryBonus($query, $legendaryBonus);
         }
 
         if ($shopIds !== []) {
@@ -469,11 +487,11 @@ final class BaseItemService extends BaseService
                 if ($operation === 'legendary_bonus') {
                     $attributes = $baseItem->attributes ?? [];
 
+                    unset($attributes[LegendaryBonus::LEGACY_ATTRIBUTE]);
                     if ($value === 'none') {
-                        unset($attributes['legendaryBon']);
+                        unset($attributes[LegendaryBonus::ATTRIBUTE]);
                     } else {
-                        $legendaryBonus = LegendaryBonus::from($value);
-                        $attributes['legendaryBon'] = [$legendaryBonus->value, $legendaryBonus->bonusValue()];
+                        $attributes[LegendaryBonus::ATTRIBUTE] = [LegendaryBonus::from($value)->entry()];
                     }
 
                     $updates['attributes'] = $attributes === [] ? null : $attributes;

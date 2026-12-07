@@ -96,8 +96,8 @@ class BaseItemAttributeReverseTest extends TestCase
             ->assertJsonPath('original_attributes.strength', 39)
             ->assertJsonPath('recalculated_attributes.strength', 37)
             ->assertJsonPath('recalculated_attributes.description', 'Zachowaj opis')
-            ->assertJsonPath('recalculated_attributes.legendaryBon', ['pushBack', 8])
-            ->assertJsonPath('recalculated_attributes.isBoundToOwner', true)
+            ->assertJsonPath('recalculated_attributes.legendaryBonuses', [['type' => 'pushBack', 'value' => 8]])
+            ->assertJsonPath('recalculated_attributes.binding', 'BOUND')
             ->assertJsonPath('attribute_points.strength', 3)
             ->assertJsonPath('manual_attribute_points.deepWoundChance', 15);
         $this->assertSame($before, $this->item->fresh()->getAttributes());

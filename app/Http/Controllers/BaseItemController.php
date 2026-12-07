@@ -114,6 +114,9 @@ class BaseItemController extends Controller
     {
         return Inertia::render('BaseItem/Edit', [
             'baseItem' => BaseItemResource::make($baseItem),
+            'legendaryBonusOptions' => LegendaryBonus::toDropdownList(
+                fn (LegendaryBonus $bonus): array => ['bonus_value' => $bonus->bonusValue()],
+            ),
         ]);
     }
 

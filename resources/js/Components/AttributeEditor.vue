@@ -156,7 +156,6 @@ const availableAttributes = [
   { key: 'lightDamage', label: 'Obrażenia od błyskawic', type: 'number' },
   { key: 'frostDamage', label: 'Obrażenia od zimna', type: 'array', arraySize: 2 },
   { key: 'fireDamage', label: 'Obrażenia od ognia', type: 'number' },
-  { key: 'legendaryBon', label: 'Bonus legendarny', type: 'array', arraySize: 2 },
   { key: 'teleportTo', label: 'Teleport do', type: 'array', arraySize: 4 },
   { key: 'cooldownTime', label: 'Czas odnowienia', type: 'array', arraySize: 2 },
   { key: 'expiresAt', label: 'Wygasa po', type: 'number' },

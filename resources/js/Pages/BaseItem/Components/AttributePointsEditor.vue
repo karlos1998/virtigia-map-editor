@@ -27,6 +27,7 @@ import {
     RAW_ATTRIBUTE_TO_MANUAL_ATTRIBUTE_POINT,
     type AttributeCategoryGroup,
 } from '../AttributeCategoryRules';
+import type { LegendaryBonusOption } from './BaseItemAdvancedFilters.vue';
 
 /*
 |--------------------------------------------------------------------------
@@ -59,9 +60,8 @@ interface BonusValidationResult {
     message: string;
 }
 
-interface LegendaryBonusOption {
-    name: string;
-    label: string;
+interface LegendaryBonusRow {
+    type: string;
     value: number;
 }
 
@@ -80,6 +80,7 @@ interface IncompatibleAttribute {
 const form = defineModel<any>({ default: () => ({}) });
 const props = defineProps<{
     baseItem: any;
+    legendaryBonusOptions: LegendaryBonusOption[];
 }>();
 
 const emit = defineEmits<{
@@ -133,35 +134,45 @@ const selectedAttackElements = ref(
     )
 );
 
-const legendaryBonuses: LegendaryBonusOption[] = [
-    {name: 'none', label: 'Brak', value: 0},
-    {
-        name: 'angelTouchHealingChance',
-        label: 'Dotknięcie anioła',
-        value: 5
-    },
-    {
-        name: 'superCriticalHitChance',
-        label: 'Cios bardzo krytyczny',
-        value: 10
-    },
-    {name: 'superMagicalReduction', label: 'Ochrona żywiołów', value: 12},
-    {name: 'superCriticalReduction', label: 'Krytyczna osłona', value: 15},
-    {name: 'superPhysicalReduction', label: 'Fizyczna osłona', value: 12},
-    {name: 'curseChanceAfterDoHit', label: 'Klątwa', value: 7},
-    {name: 'pushBack', label: 'Odrzut', value: 8},
-    {name: 'superHealOnLowHealth', label: 'Ostatni ratunek', value: 30},
-];
+/**
+ * Legendary bonuses as `legendaryBonuses: [{type, value}]`; an item can have several, each type at most once.
+ * Items saved before the change still carry `legendaryBon: [type, value]`, read here once.
+ */
+function initialLegendaryBonuses(attributes: any): LegendaryBonusRow[] {
+    if (Array.isArray(attributes?.legendaryBonuses)) {
+        return attributes.legendaryBonuses.map((bonus: any) => ({ type: String(bonus.type), value: Number(bonus.value) }));
+    }
+    if (Array.isArray(attributes?.legendaryBon) && attributes.legendaryBon.length >= 2) {
+        return [{ type: String(attributes.legendaryBon[0]), value: Number(attributes.legendaryBon[1]) }];
+    }
+    return [];
+}
 
-const selectedLegendaryBonus = ref(
-    form.value?.attributes?.legendaryBon &&
-    Array.isArray(form.value.attributes.legendaryBon) &&
-    legendaryBonuses.find(b => b.name === form.value.attributes.legendaryBon[0])?.name ||
-    props.baseItem?.attributes?.legendaryBon &&
-    Array.isArray(props.baseItem.attributes.legendaryBon) &&
-    legendaryBonuses.find(b => b.name === props.baseItem.attributes.legendaryBon[0])?.name ||
-    legendaryBonuses[0].name
+const legendaryBonusRows = ref<LegendaryBonusRow[]>(
+    initialLegendaryBonuses(form.value?.attributes ?? props.baseItem?.attributes)
 );
+
+const legendaryBonusTypeOptions = (row: LegendaryBonusRow) => props.legendaryBonusOptions.filter(option =>
+    option.value === row.type || !legendaryBonusRows.value.some(other => other.type === option.value));
+
+const canAddLegendaryBonus = computed(() => legendaryBonusRows.value.length < props.legendaryBonusOptions.length);
+
+const addLegendaryBonus = () => {
+    const option = props.legendaryBonusOptions.find(candidate =>
+        !legendaryBonusRows.value.some(row => row.type === candidate.value));
+    if (option) {
+        legendaryBonusRows.value.push({ type: option.value, value: option.bonus_value });
+    }
+};
+
+const changeLegendaryBonusType = (row: LegendaryBonusRow, type: string) => {
+    row.type = type;
+    row.value = props.legendaryBonusOptions.find(option => option.value === type)?.bonus_value ?? row.value;
+};
+
+const removeLegendaryBonus = (index: number) => {
+    legendaryBonusRows.value.splice(index, 1);
+};
 
 /*
 |--------------------------------------------------------------------------
@@ -1141,27 +1152,19 @@ watch(selectedAttackElements, async () => {
     await calculateScaleAttributes();
 });
 
-watch(selectedLegendaryBonus, async () => {
-
-    // Save to form data - preserve existing attributes by modifying in place
+watch(legendaryBonusRows, async () => {
     if (!form.value.attributes) {
         form.value.attributes = {};
     }
 
-    let legendaryBonValue = null;
-    if (selectedLegendaryBonus.value !== 'none') {
-        const bonus = legendaryBonuses.find(b => b.name === selectedLegendaryBonus.value);
-        if (bonus) {
-            legendaryBonValue = [bonus.name, bonus.value];
-        }
-    }
-
     // Modify existing attributes object in place instead of reassigning
-    form.value.attributes.legendaryBon = legendaryBonValue;
-
+    delete form.value.attributes.legendaryBon;
+    form.value.attributes.legendaryBonuses = legendaryBonusRows.value.length
+        ? legendaryBonusRows.value.map(row => ({ type: row.type, value: Number(row.value) || 0 }))
+        : null;
 
     await calculateScaleAttributes();
-});
+}, { deep: true });
 
 /*
 |--------------------------------------------------------------------------
@@ -1294,10 +1297,20 @@ watch(selectedLegendaryBonus, async () => {
 
                 <!-- Legendary Bonus Selection -->
                 <div>
-                    <div class="font-semibold text-blue-800 dark:text-blue-300 mb-2">Bonus legendarny:</div>
-                    <Dropdown v-model="selectedLegendaryBonus" :options="legendaryBonuses" optionLabel="label"
-                              optionValue="name"
-                              placeholder="Wybierz bonus legendarny" class="w-full"/>
+                    <div class="font-semibold text-blue-800 dark:text-blue-300 mb-2">Bonusy legendarne:</div>
+                    <div class="space-y-2">
+                        <div v-for="(row, index) in legendaryBonusRows" :key="row.type" class="flex items-center gap-2">
+                            <Dropdown :model-value="row.type" :options="legendaryBonusTypeOptions(row)" optionLabel="label"
+                                      optionValue="value" class="flex-1 min-w-0"
+                                      @update:model-value="changeLegendaryBonusType(row, $event)"/>
+                            <InputNumber v-model="row.value" :min="0" :max="1000" inputClass="w-16" suffix="%"/>
+                            <Button icon="pi pi-trash" severity="danger" text rounded size="small"
+                                    aria-label="Usuń bonus" @click="removeLegendaryBonus(index)"/>
+                        </div>
+                        <p v-if="!legendaryBonusRows.length" class="text-sm text-muted-color m-0">Brak bonusu legendarnego.</p>
+                        <Button icon="pi pi-plus" label="Dodaj bonus" size="small" outlined
+                                :disabled="!canAddLegendaryBonus" @click="addLegendaryBonus"/>
+                    </div>
                 </div>
             </div>
         </div>
