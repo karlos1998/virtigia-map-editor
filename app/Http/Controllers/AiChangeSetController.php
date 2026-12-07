@@ -23,13 +23,7 @@ class AiChangeSetController extends Controller
         $user = $request->user();
         $world = (string) $request->session()->get('world', config('services.virtigia_mcp.default_world', 'retro'));
 
-        $changeSets = AiChangeSet::query()
-            ->select(['id', 'user_id', 'world', 'title', 'prompt', 'status', 'revision', 'operations', 'validation', 'result', 'applied_at', 'reverted_at', 'created_at'])
-            ->with('user:id,name')
-            ->where('world', $world)
-            ->latest()
-            ->limit(100)
-            ->get()
+        $changeSets = $this->changeSetService->recent($world, null, 100)
             ->map(fn (AiChangeSet $changeSet): array => [
                 ...$this->changeSetService->present($changeSet),
                 'user' => $changeSet->user?->only(['id', 'name']),

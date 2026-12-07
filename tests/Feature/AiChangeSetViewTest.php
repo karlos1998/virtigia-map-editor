@@ -4,7 +4,10 @@ namespace Tests\Feature;
 
 use App\Models\AiChangeSet;
 use App\Models\User;
+use App\Services\Mcp\AiChangeSetService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
@@ -70,5 +73,66 @@ class AiChangeSetViewTest extends TestCase
         $this->actingAs($user)->withSession(['world' => 'retro'])->get(route('ai-change-sets.index'))
             ->assertOk()->assertInertia(fn (Assert $page) => $page->has('changeSets', 1)
             ->where('changeSets.0.id', $changeSet->id)->where('changeSets.0.can_revert', true));
+    }
+
+    public function test_large_commits_are_sorted_without_loading_payloads_into_the_database_sort(): void
+    {
+        $user = User::factory()->create();
+        $older = AiChangeSet::factory()->for($user)->create(['created_at' => now()->subDay()]);
+        $largeOperations = [['type' => 'create_dialog', 'data' => ['content' => str_repeat('Duży dialog. ', 20000)]]];
+        $newest = AiChangeSet::factory()->for($user)->create([
+            'created_at' => now(),
+            'operations' => $largeOperations,
+            'before_snapshot' => ['large' => str_repeat('x', 500000)],
+        ]);
+        $tied = AiChangeSet::factory()->for($user)->create(['created_at' => $newest->created_at, 'operations' => $largeOperations]);
+        AiChangeSet::factory()->create(['world' => 'classic', 'created_at' => now()->addDay()]);
+        $expected = collect([$newest, $tied])->sortByDesc('id')->pluck('id')->all();
+
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        try {
+            $recent = app(AiChangeSetService::class)->recent('retro', null, 2);
+            $queries = collect(DB::getQueryLog())->pluck('query')->filter(fn (string $sql): bool => str_contains($sql, 'ai_change_sets'))->values();
+        } finally {
+            DB::disableQueryLog();
+        }
+
+        $this->assertSame($expected, $recent->pluck('id')->all());
+        $this->assertSame($largeOperations, $recent->first()->operations);
+        $this->assertNotContains($older->id, $recent->pluck('id'));
+        $this->assertArrayNotHasKey('before_snapshot', $recent->first()->getAttributes());
+        $this->assertCount(2, $queries);
+        $this->assertStringContainsString('order by', strtolower($queries[0]));
+        $this->assertStringNotContainsString('operations', $queries[0]);
+        $this->assertStringNotContainsString('prompt', $queries[0]);
+        $this->assertStringNotContainsString('*', $queries[0]);
+        $this->assertStringContainsString('operations', $queries[1]);
+        $this->assertStringNotContainsString('order by', strtolower($queries[1]));
+    }
+
+    public function test_mcp_listing_preserves_author_world_order_and_limits(): void
+    {
+        $owner = User::factory()->create();
+        $other = User::factory()->create();
+        $old = AiChangeSet::factory()->for($owner)->create(['created_at' => now()->subDays(3)]);
+        $new = AiChangeSet::factory()->for($owner)->create(['created_at' => now()->subDay()]);
+        $classic = AiChangeSet::factory()->for($owner)->create(['world' => 'classic', 'created_at' => now()]);
+        AiChangeSet::factory()->for($other)->create(['created_at' => now()->addDay()]);
+        $service = app(AiChangeSetService::class);
+
+        $this->assertSame([$new->id, $old->id], array_column($service->list($owner, 'retro', 50), 'id'));
+        $this->assertSame([$classic->id], array_column($service->list($owner, null, 1), 'id'));
+        $this->assertSame([], $service->list($owner, 'missing-world', 50));
+        AiChangeSet::factory()->count(55)->for($owner)->create(['world' => 'test']);
+        $this->assertCount(50, $service->list($owner, 'test', 100));
+    }
+
+    public function test_listing_has_indexes_for_world_and_author_chronology(): void
+    {
+        $indexes = collect(Schema::getIndexes('ai_change_sets'))->keyBy('name');
+        $this->assertSame(['world', 'created_at', 'id'], $indexes['ai_change_sets_world_recent_index']['columns']);
+        $this->assertSame(['user_id', 'created_at', 'id'], $indexes['ai_change_sets_user_recent_index']['columns']);
+        $this->assertSame(['user_id', 'world', 'created_at', 'id'], $indexes['ai_change_sets_user_world_recent_index']['columns']);
     }
 }

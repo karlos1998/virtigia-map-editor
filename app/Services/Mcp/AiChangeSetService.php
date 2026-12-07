@@ -41,6 +41,8 @@ use App\Services\DialogLayoutService;
 use App\Services\HotelService;
 use App\Services\MapService;
 use App\Services\OutfitAssetService;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -323,14 +325,33 @@ class AiChangeSetService
     /** @return array<int, array<string, mixed>> */
     public function list(User $user, ?string $world, int $limit): array
     {
-        return AiChangeSet::query()
-            ->where('user_id', $user->id)
-            ->when($world, fn ($query, string $value) => $query->where('world', $value))
-            ->latest()
-            ->limit(min(max($limit, 1), 50))
-            ->get()
+        return $this->recent($world, $user->id, min(max($limit, 1), 50))
             ->map(fn (AiChangeSet $changeSet): array => $this->present($changeSet))
             ->all();
+    }
+
+    /**
+     * Sort only identifiers so MySQL never puts large JSON payloads in its sort buffer.
+     *
+     * @return Collection<int, AiChangeSet>
+     */
+    public function recent(?string $world, ?int $userId, int $limit): Collection
+    {
+        $query = AiChangeSet::query()
+            ->when($userId !== null, fn (Builder $query): Builder => $query->where('user_id', $userId))
+            ->when($world, fn (Builder $query, string $value): Builder => $query->where('world', $value))
+            ->orderByDesc('created_at')
+            ->orderByDesc('id');
+        $ids = $query->limit(min(max($limit, 1), 100))->pluck('id');
+        $positions = array_flip($ids->all());
+
+        return $query->reorder()
+            ->whereKey($ids->all())
+            ->select(['id', 'user_id', 'world', 'title', 'prompt', 'status', 'revision', 'operations', 'validation', 'result', 'applied_at', 'reverted_at', 'created_at'])
+            ->with('user:id,name')
+            ->get()
+            ->sortBy(fn (AiChangeSet $changeSet): int => $positions[$changeSet->id])
+            ->values();
     }
 
     /** @return array<string, mixed> */
