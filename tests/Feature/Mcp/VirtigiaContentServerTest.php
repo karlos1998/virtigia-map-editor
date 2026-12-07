@@ -92,6 +92,10 @@ class VirtigiaContentServerTest extends TestCase
         $this->assertContains('replace_hotel_rooms', $operationTypes);
         $this->assertContains('move_npc_location', $operationTypes);
         $this->assertContains('remove_npc_location', $operationTypes);
+        $operationData = data_get($draftSchema, 'properties.operations.items.properties.data.properties');
+        $this->assertArrayHasKey('replace_map_ids', $operationData);
+        $this->assertArrayHasKey('npc_links', $operationData);
+        $this->assertArrayHasKey('transition_overrides', $operationData);
     }
 
     public function test_protected_resource_metadata_points_to_virtigia_oauth(): void
@@ -496,6 +500,7 @@ class VirtigiaContentServerTest extends TestCase
 
         try {
             $outside = $this->createMap('Istniejąca mapa docelowa', 8, 8);
+            $outside->forceFill(['col' => str_repeat('0', 64)])->save();
             $firstMapId = (int) GameMap::query()->max('id') + 10;
             $secondMapId = $firstMapId + 1;
             $source = $this->createMapBundleSource($firstMapId, $secondMapId);
@@ -541,7 +546,7 @@ class VirtigiaContentServerTest extends TestCase
             Storage::disk('s3')->assertMissing($npcAsset);
 
             $staleDraft = $service->draft($user, 'test', 'Powtórny szkic', null, [$operation]);
-            $source->table('maps')->where('id', $firstMapId)->update(['col' => '1000']);
+            $source->table('maps')->where('id', $firstMapId)->update(['col' => '0000']);
             try {
                 $service->apply($user, $staleDraft->id, $staleDraft->revision);
                 $this->fail('Zmienione źródło powinno unieważnić szkic.');
@@ -549,6 +554,231 @@ class VirtigiaContentServerTest extends TestCase
                 $this->assertStringContainsString('zmienił się', $exception->getMessage());
             }
             $this->assertFalse(GameMap::query()->whereKey($firstMapId)->exists());
+        } finally {
+            DynamicModel::clearGlobalConnection();
+            DB::purge('bundle_source');
+        }
+    }
+
+    public function test_map_bundle_replaces_only_explicit_maps_reuses_npc_and_fully_restores_old_content(): void
+    {
+        $this->withMapBundleReplacement(function ($service, $user, $operation, $map, $outside, $npc, $source): void {
+            $beforeMap = $map->fresh()->getAttributes();
+            $beforeLocations = $npc->locations()->orderBy('id')->get()->map->getAttributes()->all();
+            $beforeDoors = Door::query()->where(fn ($query) => $query->where('map_id', $map->id)->orWhere('go_map_id', $map->id))
+                ->orderBy('id')->get()->map->getAttributes()->all();
+            $draft = $service->draft($user, 'test', 'Wymiana budynku', null, [$operation]);
+            $this->assertSame([$map->id], $draft->validation['map_bundle']['replaced_map_ids']);
+            $this->assertCount(3, $draft->validation['map_bundle']['removed_transitions']);
+            $this->assertStringContainsString('np. na meblu', implode(' ', $draft->validation['warnings']));
+            $this->assertSame($beforeMap, $map->fresh()->getAttributes());
+            $applied = $service->apply($user, $draft->id, $draft->revision);
+            $newMapId = $operation['data']['map_ids'][1];
+            $this->assertSame([$newMapId], $applied->result['created']['maps']);
+            $this->assertSame([$map->id], $applied->result['updated']['maps']);
+            $this->assertCount(1, $applied->result['created']['npcs']);
+            $this->assertCount(1, $applied->result['created']['base_npcs']);
+            $this->assertSame('Parter', $map->fresh()->name);
+            $this->assertSame('0100', $map->fresh()->col);
+            $this->assertSame(['rain' => false], $map->fresh()->weather_settings);
+            $this->assertSame('Zachowany dialog', $npc->fresh()->dialog->name);
+            $this->assertSame('NPC docelowy', $npc->fresh()->base->name);
+            $this->assertTrue($npc->locations()->where(['map_id' => $outside->id, 'x' => 3, 'y' => 3])->exists());
+            $this->assertTrue($npc->locations()->where(['map_id' => $newMapId, 'x' => 1, 'y' => 1])->exists());
+            $this->assertTrue(Door::query()->where(['map_id' => $outside->id, 'x' => 4, 'y' => 4, 'go_map_id' => $map->id])->exists());
+            $this->assertSame('parter', Storage::disk('s3')->get('img/locations/'.$map->fresh()->src));
+            $newAssets = $applied->result['map_image_assets'];
+            $this->assertNotEmpty($newAssets);
+            $service->revert($user, $draft->id);
+            $this->assertSame($beforeMap, $map->fresh()->getAttributes());
+            $this->assertSame($beforeLocations, $npc->locations()->orderBy('id')->get()->map->getAttributes()->all());
+            $this->assertSame($beforeDoors, Door::query()->where(fn ($query) => $query->where('map_id', $map->id)->orWhere('go_map_id', $map->id))
+                ->orderBy('id')->get()->map->getAttributes()->all());
+            $this->assertFalse(GameMap::query()->whereKey($newMapId)->exists());
+            Storage::disk('s3')->assertMissing($newAssets);
+            Storage::disk('s3')->assertExists(['img/locations/retro/old.png', 'img/locations/retro/old-thumb.png', 'img/locations/classic/parter.png']);
+        });
+    }
+
+    public function test_map_bundle_requires_exact_replacement_and_npc_mapping_and_valid_transition_overrides(): void
+    {
+        $this->withMapBundleReplacement(function ($service, $user, $operation, $map, $outside): void {
+            $invalidPayloads = [
+                array_diff_key($operation['data'], ['replace_map_ids' => true]),
+                array_replace($operation['data'], ['replace_map_ids' => [$outside->id]]),
+                array_replace($operation['data'], ['replace_map_ids' => $operation['data']['map_ids']]),
+                array_diff_key($operation['data'], ['npc_links' => true]),
+                array_replace($operation['data'], ['npc_links' => [['source_id' => 999, 'target_id' => $operation['data']['npc_links'][0]['target_id']]]]),
+                array_replace($operation['data'], ['transition_overrides' => [['source_id' => 999, 'source_x' => 1]]]),
+                array_replace($operation['data'], ['transition_overrides' => [['source_id' => 1, 'source_x' => 99]]]),
+                array_replace($operation['data'], ['transition_overrides' => [['source_id' => 1, 'destination_x' => 1, 'destination_y' => 0]]]),
+                array_replace($operation['data'], ['transition_overrides' => [['source_id' => 1, 'destination_x' => 1, 'destination_y' => 1]]]),
+                array_replace($operation['data'], ['transition_overrides' => [['source_id' => 1, 'unexpected' => true]]]),
+                array_replace($operation['data'], ['npc_links' => [['source_id' => 18, 'target_id' => 99999999]]]),
+                array_replace($operation['data'], ['npc_links' => [
+                    ['source_id' => 18, 'target_id' => $operation['data']['npc_links'][0]['target_id']],
+                    ['source_id' => 20, 'target_id' => $operation['data']['npc_links'][0]['target_id']],
+                ]]),
+                array_replace($operation['data'], ['unknown' => true]),
+            ];
+            foreach ($invalidPayloads as $data) {
+                $validation = $service->validateOperations([['type' => 'copy_map_bundle', 'data' => $data]]);
+                $this->assertFalse($validation['valid'], json_encode($data));
+            }
+            $this->assertSame('Stary parter', $map->fresh()->name);
+        });
+    }
+
+    public static function bundleReplacementEdits(): array
+    {
+        return array_map(fn (string $edit): array => [$edit], ['map', 'door', 'location', 'npc', 'external_map']);
+    }
+
+    #[DataProvider('bundleReplacementEdits')]
+    public function test_map_bundle_refuses_stale_destination_before_overwriting(string $edit): void
+    {
+        $this->withMapBundleReplacement(function ($service, $user, $operation, $map, $outside, $npc) use ($edit): void {
+            $draft = $service->draft($user, 'test', 'Szkic przed cudzą edycją', null, [$operation]);
+            match ($edit) {
+                'map' => $map->forceFill(['name' => 'Nowsza edycja'])->save(),
+                'door' => Door::query()->where('map_id', $outside->id)->update(['x' => 6]),
+                'location' => $npc->locations()->where('map_id', $map->id)->update(['y' => 1]),
+                'npc' => $npc->forceFill(['enabled' => false])->save(),
+                'external_map' => $outside->forceFill(['name' => 'Nowsza mapa zewnętrzna'])->save(),
+            };
+            try {
+                $service->apply($user, $draft->id, $draft->revision);
+                $this->fail('Szkic nie może nadpisać nowszych danych docelowych.');
+            } catch (ValidationException $exception) {
+                $this->assertStringContainsString('zmienił', $exception->getMessage());
+            }
+            $this->assertFalse(GameMap::query()->whereKey($operation['data']['map_ids'][1])->exists());
+        });
+    }
+
+    public function test_map_bundle_rollback_refuses_later_map_edits_and_new_placements(): void
+    {
+        $this->withMapBundleReplacement(function ($service, $user, $operation, $map, $outside, $npc): void {
+            $draft = $service->draft($user, 'test', 'Wymiana z ochroną cofania', null, [$operation]);
+            $service->apply($user, $draft->id, $draft->revision);
+            GameMap::query()->whereKey($map->id)->update(['name' => 'Nowsza nazwa']);
+            try {
+                $service->revert($user, $draft->id);
+                $this->fail('Nie wolno cofnąć późniejszej edycji mapy.');
+            } catch (ValidationException $exception) {
+                $this->assertStringContainsString('później edytowana', $exception->getMessage());
+            }
+            GameMap::query()->whereKey($map->id)->update(['name' => 'Parter']);
+            $npc->locations()->create(['map_id' => $map->id, 'x' => 0, 'y' => 0]);
+            try {
+                $service->revert($user, $draft->id);
+                $this->fail('Nie wolno usunąć nowego rozmieszczenia przy cofaniu.');
+            } catch (ValidationException $exception) {
+                $this->assertStringContainsString('później edytowana', $exception->getMessage());
+            }
+            $this->assertSame('Parter', $map->fresh()->name);
+        });
+    }
+
+    public function test_map_bundle_preserves_unmapped_npcs_and_rejects_restricted_old_transitions(): void
+    {
+        $this->withMapBundleReplacement(function ($service, $user, $operation, $map, $outside, $npc, $source): void {
+            $source->table('maps')->where('id', $map->id)->update(['x' => 3, 'y' => 3, 'col' => '010000000']);
+            $map->forceFill(['x' => 3, 'y' => 3, 'col' => '000000000'])->save();
+            $base = BaseNpc::query()->create(['name' => 'Zachowany NPC', 'src' => 'test/existing.gif', 'category' => 'NPC', 'type' => 0]);
+            $retained = new Npc;
+            $retained->forceFill(['base_npc_id' => $base->id])->save();
+            $location = $retained->locations()->create(['map_id' => $map->id, 'x' => 2, 'y' => 2]);
+            $draft = $service->draft($user, 'test', 'Wymiana z zachowaniem NPC', null, [$operation]);
+            $this->assertSame($location->id, $draft->validation['map_bundle']['preserved_locations'][0]['id']);
+            $applied = $service->apply($user, $draft->id, $draft->revision);
+            $this->assertSame(2, $location->fresh()->x);
+            $service->revert($user, $draft->id);
+            $oldDoor = Door::query()->where('map_id', $outside->id)->firstOrFail();
+            $oldDoor->forceFill(['min_lvl' => 100])->save();
+            $validation = $service->validateOperations([$operation]);
+            $this->assertFalse($validation['valid']);
+            $this->assertStringContainsString('wymagania klucza lub poziomu', implode(' ', $validation['errors']));
+            $this->assertSame('Stary parter', $map->fresh()->name);
+        });
+    }
+
+    public function test_map_bundle_can_still_revert_legacy_snapshot_shape(): void
+    {
+        $this->withMapBundleReplacement(function ($service, $user, $operation, $map): void {
+            $draft = $service->draft($user, 'test', 'Zgodność starszych snapshotów', null, [$operation]);
+            $applied = $service->apply($user, $draft->id, $draft->revision);
+            $result = $applied->result;
+            $snapshot = $applied->after_snapshot;
+            unset($result['map_bundle_version'], $snapshot['map_bundle']['locations'], $snapshot['map_bundle']['doors']);
+            $applied->update(['result' => $result, 'after_snapshot' => $snapshot]);
+            $service->revert($user, $applied->id);
+            $this->assertSame('Stary parter', $map->fresh()->name);
+        });
+    }
+
+    public function test_map_bundle_refuses_old_hotel_entrances_keys_and_unmapped_external_edges(): void
+    {
+        $this->withMapBundleReplacement(function ($service, $user, $operation, $map, $outside): void {
+            $door = Door::query()->where('map_id', $outside->id)->firstOrFail();
+            $item = BaseItem::query()->create(['name' => 'Klucz testowy', 'src' => 'test/key.png', 'stats' => '', 'cl' => 0, 'pr' => 0, 'attributes' => [], 'category' => 'keys', 'rarity' => 'common', 'price' => 0, 'currency' => 'unset']);
+            $door->forceFill(['required_base_item_id' => $item->id])->save();
+            $this->assertFalse($service->validateOperations([$operation])['valid']);
+            $door->forceFill(['required_base_item_id' => null])->save();
+            $hotel = Hotel::query()->create(['name' => 'Hotel pakietu', 'currency' => 'gold', 'period' => 'month']);
+            $room = HotelRoom::query()->create(['hotel_id' => $hotel->id, 'door_id' => $door->id, 'base_item_id' => $item->id, 'price' => 1]);
+            $validation = $service->validateOperations([$operation]);
+            $this->assertFalse($validation['valid']);
+            $this->assertStringContainsString('pokoju hotelowego', implode(' ', $validation['errors']));
+            $room->delete();
+            $unmapped = $operation;
+            $unmapped['data']['map_links'] = [];
+            $validation = $service->validateOperations([$unmapped]);
+            $this->assertFalse($validation['valid']);
+            $this->assertStringContainsString('poza mapy pakietu', implode(' ', $validation['errors']));
+        });
+    }
+
+    private function withMapBundleReplacement(callable $test): void
+    {
+        Storage::fake('s3');
+        app(McpWorldService::class)->use('test');
+        try {
+            $outside = $this->createMap('Mapa zewnętrzna', 8, 8);
+            $outside->forceFill(['col' => str_repeat('0', 64)])->save();
+            $map = $this->createMap('Stary parter', 2, 2);
+            $map->forceFill(['col' => '0000', 'src' => 'retro/old.png', 'thumbnail_src' => 'retro/old-thumb.png', 'parent_map_id' => $outside->id, 'weather_settings' => ['rain' => true]])->save();
+            Storage::disk('s3')->put('img/locations/retro/old.png', 'old map');
+            Storage::disk('s3')->put('img/locations/retro/old-thumb.png', 'old thumbnail');
+            $newMapId = $map->id + 10;
+            $source = $this->createMapBundleSource($map->id, $newMapId);
+            $source->table('maps')->where('id', $newMapId)->update(['col' => '0100']);
+            $source->table('base_npcs')->insert(['id' => 19, 'name' => 'Nowy mieszkaniec', 'src' => 'classic/npc.gif', 'wt' => 0]);
+            $source->table('npcs')->insert(['id' => 20, 'base_npc_id' => 19, 'enabled' => true]);
+            $source->table('npc_locations')->insert(['map_id' => $newMapId, 'npc_id' => 20, 'x' => 1, 'y' => 0]);
+            $source->statement('ALTER TABLE maps ADD COLUMN weather_settings TEXT');
+            $source->table('maps')->where('id', $map->id)->update(['weather_settings' => '{"rain":false}']);
+            $base = BaseNpc::query()->create(['name' => 'NPC docelowy', 'src' => 'test/existing.gif', 'category' => 'NPC', 'type' => 0]);
+            $dialog = Dialog::query()->create(['name' => 'Zachowany dialog']);
+            $npc = new Npc;
+            $npc->forceFill(['base_npc_id' => $base->id, 'dialog_id' => $dialog->id, 'enabled' => true])->save();
+            $npc->locations()->create(['map_id' => $map->id, 'x' => 1, 'y' => 0]);
+            $npc->locations()->create(['map_id' => $outside->id, 'x' => 3, 'y' => 3]);
+            Door::query()->create(['map_id' => $outside->id, 'x' => 4, 'y' => 4, 'go_map_id' => $map->id, 'go_x' => 0, 'go_y' => 0]);
+            Door::query()->create(['map_id' => $map->id, 'x' => 0, 'y' => 0, 'go_map_id' => $outside->id, 'go_x' => 4, 'go_y' => 4]);
+            Door::query()->create(['map_id' => $map->id, 'x' => 0, 'y' => 1, 'go_map_id' => $map->id, 'go_x' => 1, 'go_y' => 1]);
+            $operation = ['type' => 'copy_map_bundle', 'data' => [
+                'source_world' => 'bundle-source',
+                'map_ids' => [$map->id, $newMapId],
+                'replace_map_ids' => [$map->id],
+                'map_links' => [['source_id' => 80, 'target_id' => $outside->id]],
+                'npc_links' => [['source_id' => 18, 'target_id' => $npc->id]],
+                'transition_overrides' => [
+                    ['source_id' => 1, 'source_x' => 4, 'source_y' => 4],
+                    ['source_id' => 2, 'destination_x' => 4, 'destination_y' => 4],
+                ],
+            ]];
+            $test(app(AiChangeSetService::class), User::factory()->create(), $operation, $map, $outside, $npc, $source);
         } finally {
             DynamicModel::clearGlobalConnection();
             DB::purge('bundle_source');

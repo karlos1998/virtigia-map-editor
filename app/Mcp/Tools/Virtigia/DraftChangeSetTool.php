@@ -209,6 +209,21 @@ class DraftChangeSetTool extends VirtigiaTool
                         'max_respawn_time' => $schema->integer()->min(0)->nullable(),
                         'source_world' => $schema->string()->description('Source world slug for copy_map_bundle. The top-level world is the destination.'),
                         'map_ids' => $schema->array()->items($schema->integer()->min(1))->description('Explicit source map IDs to copy as one bundle, retaining their IDs.'),
+                        'replace_map_ids' => $schema->array()->items($schema->integer()->min(1))
+                            ->description('Explicit subset of map_ids already present in the destination. Replaces map assets/settings and all touching transitions; preserves unmapped NPCs after collision validation. Omitting it refuses occupied IDs. Preview and rollback include old data.'),
+                        'npc_links' => $schema->array()->items($schema->object([
+                            'source_id' => $schema->integer()->min(1)->required(),
+                            'target_id' => $schema->integer()->min(1)->required(),
+                        ])->withoutAdditionalProperties())
+                            ->description('Reuse existing destination NPCs, preserving their IDs, BaseNPC, dialogs and outside placements. Replace only their placements inside the copied map set with the source placements.'),
+                        'transition_overrides' => $schema->array()->items($schema->object([
+                            'source_id' => $schema->integer()->min(1)->required(),
+                            'source_x' => $schema->integer()->min(0),
+                            'source_y' => $schema->integer()->min(0),
+                            'destination_x' => $schema->integer()->min(0),
+                            'destination_y' => $schema->integer()->min(0),
+                        ])->withoutAdditionalProperties())
+                            ->description('Explicit coordinate corrections for copied source transitions, especially external world entrances. Both endpoints must remain walkable, in bounds and free of NPC/transition conflicts. Does not change key or level requirements.'),
                         'map_links' => $schema->array()
                             ->items($schema->object([
                                 'source_id' => $schema->integer()->min(1)->required(),

@@ -152,7 +152,7 @@ class AiChangeSetService
         }
 
         if (data_get($changeSet->validation, 'map_bundle.fingerprint') !== data_get($validation, 'map_bundle.fingerprint')) {
-            throw ValidationException::withMessages(['operations' => 'Pakiet źródłowy zmienił się od utworzenia szkicu. Przygotuj nowy szkic.']);
+            throw ValidationException::withMessages(['operations' => 'Pakiet źródłowy lub docelowy zmienił się od utworzenia szkicu. Przygotuj nowy szkic.']);
         }
 
         if (data_get($changeSet->validation, 'hotel_room_fingerprint') !== data_get($validation, 'hotel_room_fingerprint')) {
@@ -234,6 +234,20 @@ class AiChangeSetService
             $result = $changeSet->result ?? [];
             $before = $changeSet->before_snapshot ?? [];
 
+            if ($result['map_bundle'] ?? false) {
+                $mapIds = array_merge(data_get($result, 'created.maps', []), data_get($result, 'updated.maps', []));
+                GameMap::query()->whereKey([...$mapIds, ...data_get($result, 'map_bundle_external_map_ids', [])])->orderBy('id')->lockForUpdate()->get();
+                Npc::query()->whereKey([...data_get($result, 'created.npcs', []), ...data_get($result, 'updated.npcs', [])])->orderBy('id')->lockForUpdate()->get();
+                NpcLocation::query()->where(fn ($query) => $query->whereIn('map_id', $mapIds)
+                    ->orWhereIn('npc_id', [...data_get($result, 'created.npcs', []), ...data_get($result, 'updated.npcs', [])]))
+                    ->orderBy('id')->lockForUpdate()->get();
+                Door::query()->where(fn ($query) => $query->whereIn('map_id', $mapIds)->orWhereIn('go_map_id', $mapIds))->orderBy('id')->lockForUpdate()->get();
+                if ($this->canonicalJson($this->snapshotTouchedEntities($result)) !== $this->canonicalJson($changeSet->after_snapshot ?? [])) {
+                    throw ValidationException::withMessages(['change_set' => 'Dane pakietu zmieniły się przed cofnięciem zmian.']);
+                }
+                $this->assertCreatedEntitiesHaveNoOutsideReferences($result);
+            }
+
             HotelRoom::query()->whereKey(data_get($result, 'created.hotel_rooms', []))->delete();
             Door::query()->whereIn('id', data_get($result, 'created.map_transitions', []))->delete();
 
@@ -255,7 +269,7 @@ class AiChangeSetService
             }
 
             foreach (data_get($before, 'npcs', []) as $snapshot) {
-                $this->restoreNpc($snapshot);
+                $this->restoreNpc($snapshot, rawAttributes: $result['map_bundle'] ?? false);
             }
 
             foreach (Dialog::query()->whereIn('id', data_get($result, 'created.dialogs', []))->get() as $dialog) {
@@ -284,7 +298,11 @@ class AiChangeSetService
             }
 
             foreach (data_get($before, 'maps', []) as $snapshot) {
-                GameMap::query()->findOrFail($snapshot['id'])->forceFill($snapshot)->save();
+                if ($result['map_bundle'] ?? false) {
+                    GameMap::query()->whereKey($snapshot['id'])->getQuery()->update(Arr::except($snapshot, ['id']));
+                } else {
+                    GameMap::query()->findOrFail($snapshot['id'])->forceFill($snapshot)->save();
+                }
             }
 
             if ($result['map_bundle'] ?? false) {
@@ -2210,11 +2228,30 @@ class AiChangeSetService
         if ($firstOperation['type'] === 'copy_map_bundle') {
             $plan = $this->mapBundles->plan($firstOperation['data'], lockLinkedMaps: true);
             if ($plan['fingerprint'] !== data_get($changeSet->validation, 'map_bundle.fingerprint')) {
-                throw ValidationException::withMessages(['operations' => 'Pakiet źródłowy zmienił się od utworzenia szkicu. Przygotuj nowy szkic.']);
+                throw ValidationException::withMessages(['operations' => 'Pakiet źródłowy lub dane docelowe zmieniły się od utworzenia szkicu. Przygotuj nowy szkic.']);
             }
 
+            foreach ($plan['replacement']['maps'] as $map) {
+                $before['maps'][(string) $map['id']] = $map;
+                $result['updated']['maps'][] = $map['id'];
+            }
+            foreach ($plan['replacement']['doors'] as $door) {
+                $before['map_transitions'][(string) $door['id']] = $door;
+                $result['deleted']['map_transitions'][] = $door['id'];
+            }
+            foreach ($plan['npc_links'] as $npcId) {
+                $npc = Npc::query()->with('locations')->findOrFail($npcId);
+                $before['npcs'][(string) $npcId] = [
+                    ...$npc->getAttributes(),
+                    'locations' => $npc->locations->sortBy('id')->map->getAttributes()->values()->all(),
+                ];
+                $result['updated']['npcs'][] = $npcId;
+            }
             $result['created'] = array_replace($result['created'], $this->mapBundles->copy($plan, $world, $uploadedMapCopyAssets));
             $result['map_bundle'] = true;
+            $result['map_image_assets'] = $uploadedMapCopyAssets;
+            $result['map_bundle_version'] = 2;
+            $result['map_bundle_external_map_ids'] = array_column($plan['summary']['external_maps'], 'id');
 
             return [$result, $before, $this->snapshotTouchedEntities($result)];
         }
@@ -3024,6 +3061,11 @@ class AiChangeSetService
                 'maps' => GameMap::query()->whereKey($mapIds)->orderBy('id')->get()->map->getAttributes()->all(),
                 'base_npcs' => BaseNpc::query()->whereKey($baseNpcIds)->orderBy('id')->get()->map->getAttributes()->all(),
                 'npcs' => Npc::query()->whereKey($npcIds)->orderBy('id')->get()->map->getAttributes()->all(),
+                ...(($result['map_bundle_version'] ?? 1) >= 2 ? [
+                    'locations' => NpcLocation::query()->whereIn('map_id', $mapIds)->orderBy('id')->get()->map->getAttributes()->all(),
+                    'doors' => Door::query()->where(fn ($query) => $query->whereIn('map_id', $mapIds)->orWhereIn('go_map_id', $mapIds))
+                        ->orderBy('id')->get()->map->getAttributes()->all(),
+                ] : []),
             ];
         }
 
@@ -3297,12 +3339,16 @@ class AiChangeSetService
     }
 
     /** @param array<string, mixed> $snapshot */
-    private function restoreNpc(array $snapshot): void
+    private function restoreNpc(array $snapshot, bool $rawAttributes = false): void
     {
         $locations = $snapshot['locations'];
         unset($snapshot['locations']);
         $npc = Npc::query()->findOrFail($snapshot['id']);
-        $npc->forceFill($snapshot)->save();
+        if ($rawAttributes) {
+            Npc::query()->whereKey($snapshot['id'])->getQuery()->update(Arr::except($snapshot, ['id']));
+        } else {
+            $npc->forceFill($snapshot)->save();
+        }
         $npc->locations()->delete();
 
         foreach ($locations as $locationData) {
@@ -3451,7 +3497,9 @@ class AiChangeSetService
 
         $createdNpcIds = data_get($result, 'created.npcs', []);
         $createdMapIds = data_get($result, 'created.maps', []);
-        if (GameMap::query()->whereIn('parent_map_id', $createdMapIds)->whereNotIn('id', $createdMapIds)->exists()) {
+        $touchedMapIds = array_merge($createdMapIds, data_get($result, 'updated.maps', []));
+        $touchedNpcIds = array_merge($createdNpcIds, data_get($result, 'updated.npcs', []));
+        if (GameMap::query()->whereIn('parent_map_id', $createdMapIds)->whereNotIn('id', $touchedMapIds)->exists()) {
             throw ValidationException::withMessages(['change_set' => 'Utworzona mapa została później przypisana jako mapa nadrzędna.']);
         }
         foreach (GameMap::query()->whereKey($createdMapIds)->get() as $map) {
@@ -3461,7 +3509,7 @@ class AiChangeSetService
                 ->exists();
             $outsideNpc = NpcLocation::query()
                 ->where('map_id', $map->id)
-                ->whereNotIn('npc_id', $createdNpcIds)
+                ->whereNotIn('npc_id', $touchedNpcIds)
                 ->exists();
             if ($outsideDoor || $outsideNpc || $this->mapService->getDialogNodesTeleportingToMap($map)->isNotEmpty()
                 || $this->mapService->getItemsTeleportingToMap($map)->isNotEmpty()) {
