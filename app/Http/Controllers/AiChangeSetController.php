@@ -24,6 +24,7 @@ class AiChangeSetController extends Controller
         $world = (string) $request->session()->get('world', config('services.virtigia_mcp.default_world', 'retro'));
 
         $changeSets = AiChangeSet::query()
+            ->select(['id', 'user_id', 'world', 'title', 'prompt', 'status', 'revision', 'operations', 'validation', 'result', 'applied_at', 'reverted_at', 'created_at'])
             ->with('user:id,name')
             ->where('world', $world)
             ->latest()
@@ -47,6 +48,7 @@ class AiChangeSetController extends Controller
         /** @var User $user */
         $user = $request->user();
 
+        abort_unless($aiChangeSet->world === (string) $request->session()->get('world', config('services.virtigia_mcp.default_world', 'retro')), 404);
         abort_unless($aiChangeSet->user_id === $user->id || $user->hasAdministratorRole(), 403);
 
         try {
@@ -57,5 +59,14 @@ class AiChangeSetController extends Controller
         }
 
         return back()->with('success', 'Commit AI został cofnięty.');
+    }
+
+    public function show(Request $request, AiChangeSet $aiChangeSet): Response
+    {
+        abort_unless($aiChangeSet->world === (string) $request->session()->get('world', config('services.virtigia_mcp.default_world', 'retro')), 404);
+
+        return Inertia::render('AiChangeSet/Show', [
+            'changeSet' => $this->changeSetService->review($aiChangeSet),
+        ]);
     }
 }

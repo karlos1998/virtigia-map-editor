@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import AppLayout from '@/layout/AppLayout.vue';
+import McpSummary from '@/Pages/McpAnalytics/Summary.vue';
+import type { Overview } from '@/Pages/McpAnalytics/types';
 import { useLayout } from '@/layout/composables/layout';
 import { Link, router } from '@inertiajs/vue3';
 import { route } from 'ziggy-js';
@@ -140,6 +142,7 @@ type RecentActivity = RouteAware & {
 };
 
 const props = defineProps<{
+    mcp: Overview;
     filters: DashboardFilters;
     summary: Summary;
     dailyActivity: DailyActivity[];
@@ -413,6 +416,7 @@ const heatmapCellStyle = (cell: HeatmapCell) => {
                 </div>
             </header>
 
+            <McpSummary :analytics="mcp" />
             <div class="metric-grid">
                 <Card class="metric-card">
                     <template #content>

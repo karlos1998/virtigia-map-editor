@@ -334,6 +334,27 @@ class AiChangeSetService
     }
 
     /** @return array<string, mixed> */
+    public function review(AiChangeSet $changeSet): array
+    {
+        $before = $changeSet->before_snapshot ?? [];
+        $after = $changeSet->after_snapshot ?? [];
+        $maps = [
+            ...array_values($before['maps'] ?? []),
+            ...array_values($after['maps'] ?? []),
+            ...data_get($before, 'map_bundle.maps', []),
+            ...data_get($after, 'map_bundle.maps', []),
+        ];
+
+        return [
+            ...$this->present($changeSet),
+            'user' => $changeSet->user?->only(['id', 'name']),
+            'before_snapshot' => $before,
+            'after_snapshot' => $after,
+            'map_images' => collect($maps)->pluck('src')->filter()->unique()
+                ->mapWithKeys(fn (string $src): array => [$src => \App\Facades\AssetUrl::map($src)])->all(),
+        ];
+    }
+
     public function present(AiChangeSet $changeSet): array
     {
         return [

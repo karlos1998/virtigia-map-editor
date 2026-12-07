@@ -18,6 +18,7 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->singleton('asset-url', fn (): AssetUrlGenerator => new AssetUrlGenerator);
+        $this->app->bind(\Laravel\Mcp\Server\Methods\CallTool::class, \App\Services\Mcp\TrackedCallTool::class);
     }
 
     /**

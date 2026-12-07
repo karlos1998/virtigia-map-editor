@@ -80,6 +80,8 @@ Route::middleware(['auth'])->group(function () {
 
                     Route::get('/dashboard', DashboardController::class)->name('dashboard');
                     Route::get('ai-change-sets', [AiChangeSetController::class, 'index'])->name('ai-change-sets.index');
+                    Route::get('ai-change-sets/{aiChangeSet}', [AiChangeSetController::class, 'show'])->name('ai-change-sets.show');
+                    Route::get('mcp-analytics', \App\Http\Controllers\McpAnalyticsController::class)->name('mcp-analytics.index');
                     Route::post('ai-change-sets/{aiChangeSet}/revert', [AiChangeSetController::class, 'revert'])->name('ai-change-sets.revert');
 
                     // todo - trzbea to pogrupowac...

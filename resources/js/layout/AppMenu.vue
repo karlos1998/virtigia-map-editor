@@ -164,6 +164,11 @@ const model = ref([
                 route: 'ai-change-sets.index',
             },
             {
+                label: 'Statystyki MCP',
+                icon: 'pi pi-chart-line',
+                route: 'mcp-analytics.index',
+            },
+            {
                 label: 'Tokeny API',
                 icon: 'pi pi-key',
                 route: 'api-tokens.index',
