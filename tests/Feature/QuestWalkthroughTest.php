@@ -72,6 +72,22 @@ class QuestWalkthroughTest extends TestCase
         $this->assertStringContainsString('Chętnie pomogę.', DB::table('quest_walkthroughs')->value('walkthrough'));
     }
 
+    public function test_duration_configuration_changes_invalidate_stored_estimates(): void
+    {
+        $service = app(QuestWalkthroughService::class);
+        $service->refreshWorld($this->connection);
+        $before = json_decode(DB::table('quest_walkthroughs')->value('walkthrough'), true);
+        config(['quest_walkthrough.duration.dialog_turn_seconds' => 10]);
+
+        $refresh = $service->refreshWorld($this->connection);
+        $after = json_decode(DB::table('quest_walkthroughs')->value('walkthrough'), true);
+
+        $this->assertFalse($refresh['skipped']);
+        $this->assertSame(1, $refresh['changed']);
+        $this->assertSame($before['summary']['estimated_duration']['dialog_seconds'] * 2, $after['summary']['estimated_duration']['dialog_seconds']);
+        $this->assertSame(10.0, (float) $after['summary']['estimated_duration']['assumptions']['dialog_turn_seconds']);
+    }
+
     public function test_page_shows_the_stored_walkthrough_and_can_regenerate_it(): void
     {
         DB::table('base_items')->insert([

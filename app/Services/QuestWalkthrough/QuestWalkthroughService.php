@@ -28,7 +28,7 @@ class QuestWalkthroughService
             return ['skipped' => true, 'reason' => 'missing_table'];
         }
 
-        $signature = $this->loader->sourceSignature($world).':v'.QuestWalkthroughGenerator::VERSION;
+        $signature = $this->loader->sourceSignature($world).':v'.QuestWalkthroughGenerator::VERSION.':'.hash('sha256', json_encode(config('quest_walkthrough.duration', [])));
 
         if (! $force && Cache::get($this->signatureKey($world)) === $signature) {
             $this->rememberStatus($world, ['last_checked_at' => now()->toIso8601String(), 'last_result' => 'unchanged']);
@@ -37,7 +37,7 @@ class QuestWalkthroughService
         }
 
         $data = $this->loader->load($world);
-        $generator = new QuestWalkthroughGenerator($data);
+        $generator = $this->generator($data);
         $existing = DB::connection($world)->table(self::TABLE)->pluck('content_hash', 'quest_id');
         $now = now();
         $changed = [];
@@ -75,7 +75,7 @@ class QuestWalkthroughService
      */
     public function refreshQuest(string $world, int $questId): array
     {
-        $walkthrough = (new QuestWalkthroughGenerator($this->loader->load($world)))->generate($questId);
+        $walkthrough = $this->generator($this->loader->load($world))->generate($questId);
 
         $this->upsert($world, [$this->row($questId, $walkthrough, now())]);
 
@@ -87,7 +87,12 @@ class QuestWalkthroughService
      */
     public function preview(string $world, int $questId): array
     {
-        return (new QuestWalkthroughGenerator($this->loader->load($world)))->generate($questId);
+        return $this->generator($this->loader->load($world))->generate($questId);
+    }
+
+    private function generator(QuestWalkthroughWorldData $data): QuestWalkthroughGenerator
+    {
+        return new QuestWalkthroughGenerator($data, new QuestWalkthroughDurationEstimator(config('quest_walkthrough.duration', [])));
     }
 
     public function isAvailable(string $world): bool

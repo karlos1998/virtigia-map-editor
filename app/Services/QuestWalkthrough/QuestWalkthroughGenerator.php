@@ -13,7 +13,7 @@ use App\Enums\Profession;
 class QuestWalkthroughGenerator
 {
     /** Bump whenever the output shape or interpretation changes; forces regeneration. */
-    public const VERSION = 9;
+    public const VERSION = 10;
 
     /** Public readers can consume the additive profession metadata in the existing format. */
     private const FORMAT_VERSION = 4;
@@ -30,7 +30,10 @@ class QuestWalkthroughGenerator
 
     private const MAX_ITEM_SOURCES = 6;
 
-    public function __construct(private readonly QuestWalkthroughWorldData $data) {}
+    public function __construct(
+        private readonly QuestWalkthroughWorldData $data,
+        private readonly QuestWalkthroughDurationEstimator $durationEstimator = new QuestWalkthroughDurationEstimator,
+    ) {}
 
     public function generate(int $questId): array
     {
@@ -51,6 +54,7 @@ class QuestWalkthroughGenerator
 
         $sections = $this->decorateSections($result['sections'], collect($steps)->keyBy('id')->all());
         $summary = $this->summary($sections);
+        $summary['estimated_duration'] = $this->durationEstimator->estimate($sections, $result['finished']);
         if ($professionRewards !== null) {
             $summary['rewards']['items'] = $professionRewards;
         }
@@ -627,6 +631,14 @@ class QuestWalkthroughGenerator
             if ($entry['type'] === 'choose') {
                 $entry['npc_text'] = $pendingNpcText;
                 $pendingNpcText = null;
+            }
+
+            if ($entry['type'] === 'condition' && ($compact[array_key_last($compact)]['type'] ?? null) === 'choose') {
+                $shown = $compact[array_key_last($compact)]['requirements'] ?? [];
+                $entry['requirements'] = array_values(array_filter($entry['requirements'] ?? [], fn (array $requirement): bool => ! in_array($requirement, $shown, true)));
+                if ($entry['requirements'] === []) {
+                    continue;
+                }
             }
 
             $compact[] = $entry;

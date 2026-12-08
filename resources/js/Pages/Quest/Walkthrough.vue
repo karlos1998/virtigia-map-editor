@@ -225,6 +225,22 @@ const referencedItems = computed(() => Object.values(items.value));
                     </div>
                 </div>
 
+                <div v-if="summary.estimated_duration" class="mt-4 rounded-lg border border-surface-200 p-4 dark:border-surface-700">
+                    <h2 class="text-sm font-semibold">Szacowany czas przejścia</h2>
+                    <p class="mt-1 text-2xl font-bold">Około {{ duration(summary.estimated_duration.total_seconds) }}</p>
+                    <p class="mt-1 text-sm">W tym {{ duration(summary.estimated_duration.wait_seconds) }} oczekiwania na NPC.</p>
+                    <dl class="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-sm">
+                        <div><dt class="text-surface-500">Przejścia</dt><dd>{{ duration(summary.estimated_duration.travel_seconds) }}</dd></div>
+                        <div><dt class="text-surface-500">Rozmowy</dt><dd>{{ duration(summary.estimated_duration.dialog_seconds) }}</dd></div>
+                        <div><dt class="text-surface-500">Walki</dt><dd>{{ duration(summary.estimated_duration.combat_seconds) }}</dd></div>
+                    </dl>
+                    <p class="mt-3 text-xs text-surface-500">Od pierwszego NPC, bez oczekiwania na odrodzenie potworów, losowy łup i zakupy. Trasy są przybliżone; tempo: {{ summary.estimated_duration.assumptions.tiles_per_second }} kratek/s, {{ summary.estimated_duration.assumptions.dialog_turn_seconds }} s na kwestię z odpowiedzią i {{ summary.estimated_duration.assumptions.monster_fight_seconds }} s na potwora.</p>
+                    <p v-if="summary.estimated_duration.fallback_journeys" class="mt-1 text-xs text-surface-500">Przejścia między mapami oszacowane zapasem {{ duration(summary.estimated_duration.assumptions.cross_map_travel_seconds) }} na podróż: {{ summary.estimated_duration.fallback_journeys }}.</p>
+                    <p v-if="summary.estimated_duration.missing_locations" class="mt-1 text-xs text-amber-700 dark:text-amber-300">Brak lokalizacji dla {{ summary.estimated_duration.missing_locations }} celów — użyto przybliżenia.</p>
+                    <p v-if="summary.estimated_duration.next_day_waits" class="mt-1 text-sm text-amber-700 dark:text-amber-300">Dodatkowo {{ summary.estimated_duration.next_day_waits }}× oczekiwanie do następnego dnia, poza podanym czasem.</p>
+                    <p v-if="summary.estimated_duration.partial" class="mt-1 text-sm text-amber-700 dark:text-amber-300">Estymacja obejmuje tylko wygenerowaną część zadania.</p>
+                </div>
+
                 <div class="mt-4 rounded-lg bg-green-50 p-4 dark:bg-green-950/30">
                     <div class="mb-2 text-sm font-semibold text-green-800 dark:text-green-300">Nagrody łącznie</div>
                     <ul class="flex flex-wrap gap-x-6 gap-y-2 text-sm">

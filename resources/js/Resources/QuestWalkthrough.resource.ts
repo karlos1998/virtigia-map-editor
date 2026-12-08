@@ -103,6 +103,18 @@ export interface WalkthroughResource {
         honor_cost: number;
         dragon_tears_cost: number;
         wait_seconds: number;
+        estimated_duration?: {
+            total_seconds: number;
+            travel_seconds: number;
+            dialog_seconds: number;
+            combat_seconds: number;
+            wait_seconds: number;
+            fallback_journeys: number;
+            missing_locations: number;
+            next_day_waits: number;
+            partial: boolean;
+            assumptions: { tiles_per_second: number; dialog_turn_seconds: number; monster_fight_seconds: number; cross_map_travel_seconds: number };
+        };
         next_day_waits: number;
         conversations: number;
         fights: number;

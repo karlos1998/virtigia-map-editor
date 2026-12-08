@@ -33,6 +33,15 @@ class QuestWalkthroughGeneratorTest extends TestCase
         [$start, $wait, $finish] = $walkthrough['sections'];
 
         $this->assertSame(['Słucham?', 'Pomogę.', 'Zakończ rozmowę.'], $this->labels($start));
+        $levelRequirements = [];
+        foreach ($start['timeline'] as $entry) {
+            foreach ($entry['requirements'] ?? [] as $requirement) {
+                if ($requirement['type'] === 'level') {
+                    $levelRequirements[] = $requirement;
+                }
+            }
+        }
+        $this->assertCount(1, $levelRequirements);
         $this->assertSame('Karczmarz', $start['npcs'][0]['name']);
         $this->assertSame([['map_id' => 7, 'map_name' => 'Karczma', 'x' => 6, 'y' => 18]], $start['npcs'][0]['locations']);
         $this->assertSame(1200, $wait['seconds']);
@@ -45,6 +54,8 @@ class QuestWalkthroughGeneratorTest extends TestCase
         $this->assertSame(50, $summary['required_level']);
         $this->assertSame(1000, $summary['gold_cost']);
         $this->assertSame(1200, $summary['wait_seconds']);
+        $this->assertSame(1200, $summary['estimated_duration']['wait_seconds']);
+        $this->assertSame(25, $summary['estimated_duration']['dialog_seconds']);
         $this->assertSame(500, $summary['rewards']['exp']);
         // The book is handed back, only the coin remains as a reward.
         $this->assertSame([['item_id' => 901, 'quantity' => 3]], $summary['rewards']['items']);
