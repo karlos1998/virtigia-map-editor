@@ -723,6 +723,7 @@ class GameContentSearchService
                 'camera focus using existing NPC locations or coordinates',
                 'new maps from supplied PNG/JPEG graphics and exact row-major collision editing',
                 'new BaseNPC definitions from supplied PNG/GIF graphics and placed NPCs',
+                'update_base_npc with existing base_npc_id and data.guaranteed_loot plus required boolean expected_guaranteed_loot; changes only the global BaseNPC loot flag, with guarded apply and revert',
                 'BaseItems, shop inventory slots and BaseNPC loot membership',
                 'directed map transitions with coordinates, level ranges and required BaseItems',
             ],

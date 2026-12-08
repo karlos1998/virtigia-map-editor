@@ -81,6 +81,7 @@ class AiChangeSetService
         'rename_map',
         'update_map_collisions',
         'create_base_npc',
+        'update_base_npc',
         'create_map_transition',
         'update_map_transition',
         'delete_map_transition',
@@ -235,6 +236,13 @@ class AiChangeSetService
             $result = $changeSet->result ?? [];
             $before = $changeSet->before_snapshot ?? [];
 
+            if (data_get($result, 'updated.base_npcs', []) !== []) {
+                BaseNpc::query()->whereKey($result['updated']['base_npcs'])->orderBy('id')->lockForUpdate()->get();
+                if ($this->canonicalJson($this->snapshotTouchedEntities($result)) !== $this->canonicalJson($changeSet->after_snapshot ?? [])) {
+                    throw ValidationException::withMessages(['change_set' => 'Dane BaseNPC zmieniły się przed cofnięciem zmian.']);
+                }
+            }
+
             if (data_get($result, 'created.shops', []) !== []) {
                 Shop::query()->whereKey($result['created']['shops'])->orderBy('id')->lockForUpdate()->get();
                 ShopItem::query()->whereIn('shop_id', $result['created']['shops'])->orderBy('id')->lockForUpdate()->get();
@@ -280,6 +288,12 @@ class AiChangeSetService
 
             foreach (data_get($before, 'npcs', []) as $snapshot) {
                 $this->restoreNpc($snapshot, rawAttributes: $result['map_bundle'] ?? false);
+            }
+
+            foreach (data_get($before, 'base_npcs', []) as $snapshot) {
+                BaseNpc::query()->findOrFail($snapshot['id'])->forceFill([
+                    'guaranteed_loot' => $snapshot['guaranteed_loot'],
+                ])->save();
             }
 
             foreach (Dialog::query()->whereIn('id', data_get($result, 'created.dialogs', []))->get() as $dialog) {
@@ -635,6 +649,10 @@ class AiChangeSetService
 
             if ($type === 'create_base_npc') {
                 $this->validateCreateBaseNpcOperation($data, $prefix, $errors);
+            }
+
+            if ($type === 'update_base_npc') {
+                $this->validateBaseNpcLootSettings($operation, $prefix, $errors);
             }
 
             if ($type === 'create_quest') {
@@ -1464,6 +1482,27 @@ class AiChangeSetService
     }
 
     /** @param array<int, string> $errors */
+    private function validateBaseNpcLootSettings(array $operation, string $prefix, array &$errors): void
+    {
+        $data = $operation['data'] ?? [];
+        if (array_diff(array_keys($data), ['guaranteed_loot', 'expected_guaranteed_loot']) !== []) {
+            $errors[] = "{$prefix}: update_base_npc obsługuje wyłącznie guaranteed_loot i expected_guaranteed_loot.";
+        }
+        foreach (['guaranteed_loot', 'expected_guaranteed_loot'] as $field) {
+            if (! is_bool($data[$field] ?? null)) {
+                $errors[] = "{$prefix}: {$field} musi być jawną wartością logiczną.";
+            }
+        }
+        $baseNpc = BaseNpc::query()->find($operation['base_npc_id'] ?? null);
+        if ($baseNpc === null) {
+            $errors[] = "{$prefix}: base_npc_id nie wskazuje istniejącego BaseNPC.";
+        } elseif (is_bool($data['expected_guaranteed_loot'] ?? null)
+            && (bool) $baseNpc->guaranteed_loot !== $data['expected_guaranteed_loot']) {
+            $errors[] = "{$prefix}: flaga guaranteed_loot zmieniła się od przygotowania szkicu.";
+        }
+    }
+
+    /** @param array<int, string> $errors */
     private function validateCreateBaseNpcOperation(array $data, string $prefix, array &$errors): void
     {
         $allowedFields = [
@@ -1825,6 +1864,13 @@ class AiChangeSetService
         string $prefix,
         array &$errors,
     ): void {
+        $data = $operation['data'] ?? [];
+        if (array_diff(array_keys($data), ['destroy_on_level_gap']) !== []) {
+            $errors[] = "{$prefix}: przypisanie łupu obsługuje wyłącznie data.destroy_on_level_gap.";
+        }
+        if (array_key_exists('destroy_on_level_gap', $data) && ! is_bool($data['destroy_on_level_gap'])) {
+            $errors[] = "{$prefix}: destroy_on_level_gap musi być wartością logiczną.";
+        }
         $this->validateBaseNpcReference($operation, $baseNpcKeys, $prefix, $errors);
         $baseNpcId = $operation['base_npc_id'] ?? null;
         $baseNpcKey = $operation['base_npc_key'] ?? null;
@@ -2309,11 +2355,11 @@ class AiChangeSetService
                 'hotels' => [],
                 'hotel_rooms' => [],
             ],
-            'updated' => ['quests' => [], 'dialogs' => [], 'npcs' => [], 'base_items' => [], 'map_transitions' => [], 'maps' => []],
+            'updated' => ['quests' => [], 'dialogs' => [], 'npcs' => [], 'base_npcs' => [], 'base_items' => [], 'map_transitions' => [], 'maps' => []],
             'deleted' => ['map_transitions' => []],
             'references' => ['quests' => [], 'steps' => [], 'dialogs' => [], 'items' => [], 'maps' => [], 'base_npcs' => [], 'hotels' => [], 'shops' => [], 'map_transitions' => []],
         ];
-        $before = ['quests' => [], 'dialogs' => [], 'npcs' => [], 'base_items' => [], 'map_transitions' => [], 'maps' => []];
+        $before = ['quests' => [], 'dialogs' => [], 'npcs' => [], 'base_npcs' => [], 'base_items' => [], 'map_transitions' => [], 'maps' => []];
 
         $firstOperation = reset($operations);
         if ($firstOperation['type'] === 'copy_map_bundle') {
@@ -2800,6 +2846,16 @@ class AiChangeSetService
                 $result['created']['shop_items'][] = $shopItem->id;
             }
 
+            if ($operation['type'] === 'update_base_npc') {
+                $npc = BaseNpc::query()->lockForUpdate()->findOrFail($operation['base_npc_id']);
+                if ((bool) $npc->guaranteed_loot !== $operation['data']['expected_guaranteed_loot']) {
+                    throw ValidationException::withMessages(['operations' => 'Flaga guaranteed_loot zmieniła się przed zastosowaniem szkicu.']);
+                }
+                $before['base_npcs'][(string) $npc->id] ??= $this->snapshotBaseNpc($npc);
+                $npc->forceFill(['guaranteed_loot' => $operation['data']['guaranteed_loot']])->save();
+                $result['updated']['base_npcs'][] = $npc->id;
+            }
+
             if ($operation['type'] === 'attach_item_to_base_npc_loot') {
                 $npc = BaseNpc::query()->findOrFail($this->resolveBaseNpcId($operation, $result['references']));
                 $item = BaseItem::query()->findOrFail($this->resolveItemId($operation, $result['references']));
@@ -2807,7 +2863,7 @@ class AiChangeSetService
                 $baseNpcLoot->forceFill([
                     'base_npc_id' => $npc->id,
                     'base_item_id' => $item->id,
-                    'destroy_on_level_gap' => BaseNpcLoot::suggestDestroyOnLevelGap($npc, $item),
+                    'destroy_on_level_gap' => $operation['data']['destroy_on_level_gap'] ?? BaseNpcLoot::suggestDestroyOnLevelGap($npc, $item),
                 ])->save();
                 $result['created']['base_npc_loots'][] = $baseNpcLoot->id;
             }
@@ -3171,7 +3227,10 @@ class AiChangeSetService
             data_get($result, 'created.maps', []),
             data_get($result, 'updated.maps', []),
         )));
-        $baseNpcIds = data_get($result, 'created.base_npcs', []);
+        $baseNpcIds = array_values(array_unique(array_merge(
+            data_get($result, 'created.base_npcs', []),
+            data_get($result, 'updated.base_npcs', []),
+        )));
 
         $bundleSnapshots = [];
         if ($result['map_bundle'] ?? false) {

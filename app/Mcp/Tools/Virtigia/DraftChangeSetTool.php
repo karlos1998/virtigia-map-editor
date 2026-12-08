@@ -11,7 +11,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 
-#[Description('Validate and save a previewable Virtigia content change set. This never changes game-world data. Supports create_shop with explicit pricing and temporary shop_key references for inventory/dialog nodes, copy_map_bundle for cross-world map, asset, NPC and transition copying, same-world clone_map, create_hotel with assigned room entrances, map creation, renaming, image replacement and collisions, BaseNPC creation from supplied graphics, directed transitions, quests, dialogs, placed NPCs and guarded single-location NPC moves, BaseItems including clones with new outfit uploads, shops and loot. In profession nodes set each option label to its exact enum code (w, p, m, b, t, h), once per code.')]
+#[Description('Validate and save a previewable Virtigia content change set. This never changes game-world data. Supports create_shop with explicit pricing and temporary shop_key references for inventory/dialog nodes, copy_map_bundle for cross-world map, asset, NPC and transition copying, same-world clone_map, create_hotel with assigned room entrances, map creation, renaming, image replacement and collisions, BaseNPC creation from supplied graphics and guarded update_base_npc for guaranteed_loot (requires expected_guaranteed_loot), directed transitions, quests, dialogs, placed NPCs and guarded single-location NPC moves, BaseItems including clones with new outfit uploads, shops and loot. In profession nodes set each option label to its exact enum code (w, p, m, b, t, h), once per code.')]
 class DraftChangeSetTool extends VirtigiaTool
 {
     protected string $name = 'draft_change_set';
@@ -88,6 +88,7 @@ class DraftChangeSetTool extends VirtigiaTool
                         'rename_map',
                         'update_map_collisions',
                         'create_base_npc',
+                        'update_base_npc',
                         'create_map_transition',
                         'update_map_transition',
                         'delete_map_transition',
@@ -213,6 +214,8 @@ class DraftChangeSetTool extends VirtigiaTool
                         'is_aggressive' => $schema->boolean(),
                         'divine_intervention' => $schema->boolean(),
                         'guaranteed_loot' => $schema->boolean(),
+                        'destroy_on_level_gap' => $schema->boolean()->description('Optional for attach_item_to_base_npc_loot; false prevents destroying quest loot due to the player/NPC level gap. Omission uses the item suggestion.'),
+                        'expected_guaranteed_loot' => $schema->boolean()->description('Required with update_base_npc. Expected current guaranteed_loot value; stale drafts are rejected.'),
                         'min_respawn_time' => $schema->integer()->min(0)->nullable(),
                         'max_respawn_time' => $schema->integer()->min(0)->nullable(),
                         'source_world' => $schema->string()->description('Source world slug for copy_map_bundle. The top-level world is the destination.'),

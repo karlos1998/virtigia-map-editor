@@ -90,6 +90,7 @@ class VirtigiaContentServerTest extends TestCase
         $this->assertContains('update_map_image', $operationTypes);
         $this->assertContains('create_hotel', $operationTypes);
         $this->assertContains('create_shop', $operationTypes);
+        $this->assertContains('update_base_npc', $operationTypes);
         $this->assertArrayHasKey('shop_key', data_get($draftSchema, 'properties.operations.items.properties'));
         $this->assertContains('replace_hotel_rooms', $operationTypes);
         $this->assertContains('move_npc_location', $operationTypes);
@@ -100,6 +101,93 @@ class VirtigiaContentServerTest extends TestCase
         $this->assertArrayHasKey('replace_map_ids', $operationData);
         $this->assertArrayHasKey('npc_links', $operationData);
         $this->assertArrayHasKey('transition_overrides', $operationData);
+    }
+
+    public function test_mcp_guaranteed_loot_can_be_previewed_applied_with_item_and_reverted(): void
+    {
+        app(McpWorldService::class)->use('test');
+        $npc = BaseNpc::factory()->create(['name' => 'NPC łupu MCP', 'src' => 'test.gif', 'lvl' => 70, 'rank' => 'NORMAL', 'category' => 'NPC', 'profession' => 'w', 'guaranteed_loot' => false]);
+        $item = BaseItem::query()->create(['stats' => '', 'cl' => 0, 'pr' => 0, 'edited_manually' => true, 'name' => 'Posążek testowy MCP', 'src' => 'test.gif', 'category' => 'quests', 'rarity' => 'common', 'price' => 0, 'currency' => 'unset', 'attributes' => []]);
+        $user = User::factory()->create();
+        $service = app(AiChangeSetService::class);
+
+        try {
+            $operation = [
+                'type' => 'update_base_npc', 'base_npc_id' => $npc->id,
+                'data' => ['expected_guaranteed_loot' => false, 'guaranteed_loot' => true],
+            ];
+            $draft = $service->draft($user, 'test', 'Gwarantowany posążek', null, [
+                $operation,
+                ['type' => 'attach_item_to_base_npc_loot', 'base_npc_id' => $npc->id, 'item_id' => $item->id, 'data' => ['destroy_on_level_gap' => false]],
+            ]);
+            $this->assertFalse($npc->fresh()->guaranteed_loot);
+            $this->assertFalse(BaseNpcLoot::query()->where('base_npc_id', $npc->id)->exists());
+            $before = $npc->getAttributes();
+            $applied = $service->apply($user, $draft->id, $draft->revision);
+            $this->assertTrue($npc->fresh()->guaranteed_loot);
+            $this->assertSame([$npc->id], $applied->result['updated']['base_npcs']);
+            $loot = BaseNpcLoot::query()->where('base_npc_id', $npc->id)->sole();
+            $this->assertSame($item->id, $loot->base_item_id);
+            $this->assertFalse((bool) $loot->destroy_on_level_gap);
+            $this->assertSame($before['name'], $npc->fresh()->name);
+            $this->assertSame($before['lvl'], $npc->fresh()->lvl);
+
+            $npc->refresh()->update(['guaranteed_loot' => false]);
+            try {
+                $service->revert($user, $draft->id);
+                $this->fail('A conflicting edit must prevent revert.');
+            } catch (ValidationException) {
+                $this->assertNotNull($loot->fresh());
+            }
+            $npc->refresh()->update(['guaranteed_loot' => true]);
+            $service->revert($user, $draft->id);
+            $this->assertFalse($npc->fresh()->guaranteed_loot);
+            $this->assertNull($loot->fresh());
+
+            $stale = $service->draft($user, 'test', 'Stary szkic', null, [$operation]);
+            $npc->refresh()->update(['guaranteed_loot' => true]);
+            $this->expectException(ValidationException::class);
+            $service->apply($user, $stale->id, $stale->revision);
+        } finally {
+            BaseNpcLoot::query()->where('base_npc_id', $npc->id)->delete();
+            $npc->delete();
+            $item->forceDelete();
+            DynamicModel::clearGlobalConnection();
+        }
+    }
+
+    public function test_mcp_guaranteed_loot_rejects_missing_npcs_non_booleans_and_unrelated_fields(): void
+    {
+        app(McpWorldService::class)->use('test');
+        $npc = BaseNpc::factory()->create(['name' => 'NPC łupu MCP', 'src' => 'test.gif', 'lvl' => 70, 'rank' => 'NORMAL', 'category' => 'NPC', 'profession' => 'w', 'guaranteed_loot' => false]);
+        $service = app(AiChangeSetService::class);
+        try {
+            foreach ([
+                [],
+                ['guaranteed_loot' => 'true', 'expected_guaranteed_loot' => false],
+                ['guaranteed_loot' => true, 'expected_guaranteed_loot' => 0],
+                ['guaranteed_loot' => true, 'expected_guaranteed_loot' => true],
+                ['guaranteed_loot' => true, 'expected_guaranteed_loot' => false, 'lvl' => 999],
+            ] as $data) {
+                $this->assertFalse($service->validateOperations([[
+                    'type' => 'update_base_npc', 'base_npc_id' => $npc->id, 'data' => $data,
+                ]])['valid']);
+            }
+            $this->assertFalse($service->validateOperations([[
+                'type' => 'update_base_npc', 'base_npc_id' => 0,
+                'data' => ['guaranteed_loot' => true, 'expected_guaranteed_loot' => false],
+            ]])['valid']);
+            $invalidLoot = $service->validateOperations([[
+                'type' => 'attach_item_to_base_npc_loot', 'base_npc_id' => $npc->id, 'item_id' => 0,
+                'data' => ['destroy_on_level_gap' => 'false'],
+            ]]);
+            $this->assertFalse($invalidLoot['valid']);
+            $this->assertStringContainsString('destroy_on_level_gap', implode(' ', $invalidLoot['errors']));
+            $this->assertFalse($npc->fresh()->guaranteed_loot);
+        } finally {
+            $npc->delete();
+            DynamicModel::clearGlobalConnection();
+        }
     }
 
     public function test_mcp_shop_creation_inventory_dialog_and_revert(): void
