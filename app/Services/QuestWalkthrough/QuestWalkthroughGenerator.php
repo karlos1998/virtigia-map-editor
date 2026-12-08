@@ -13,10 +13,10 @@ use App\Enums\Profession;
 class QuestWalkthroughGenerator
 {
     /** Bump whenever the output shape or interpretation changes; forces regeneration. */
-    public const VERSION = 7;
+    public const VERSION = 8;
 
     /** Public readers can consume the additive profession metadata in the existing format. */
-    private const FORMAT_VERSION = 3;
+    private const FORMAT_VERSION = 4;
 
     private const MAX_LOCATIONS = 12;
 
@@ -80,6 +80,7 @@ class QuestWalkthroughGenerator
         $representative = null;
         $rewards = [];
         $professions = Profession::cases();
+        $paths = [];
 
         foreach ($professions as $profession) {
             $result = $this->replay(new QuestDialogSimulator($this->data, $questId, $profession), $steps);
@@ -91,6 +92,7 @@ class QuestWalkthroughGenerator
             if (! $result['finished']) {
                 continue;
             }
+            $paths[$profession->description()] = $result['sections'];
 
             foreach ($this->summary($result['sections'])['rewards']['items'] as $item) {
                 $key = $item['item_id'].':'.$item['quantity'];
@@ -105,7 +107,97 @@ class QuestWalkthroughGenerator
             }
         }
 
+        $representative['sections'] = $this->mergeProfessionItemEvents($representative['sections'], $paths);
+
         return [$representative, array_values($rewards)];
+    }
+
+    /**
+     * Merge only equivalent conversations; distinct choices, costs and NPC speeches remain separate paths.
+     *
+     * @param  array<string, array>  $paths
+     */
+    private function mergeProfessionItemEvents(array $sections, array $paths): array
+    {
+        $variants = [];
+        foreach ($paths as $profession => $path) {
+            $occurrences = [];
+            foreach ($path as $section) {
+                $signature = $this->professionSectionSignature($section);
+                $occurrence = $occurrences[$signature] ?? 0;
+                $occurrences[$signature] = $occurrence + 1;
+                $variants[$signature][$occurrence][$profession] = $section;
+            }
+        }
+
+        $occurrences = [];
+        foreach ($sections as &$section) {
+            $signature = $this->professionSectionSignature($section);
+            $occurrence = $occurrences[$signature] ?? 0;
+            $occurrences[$signature] = $occurrence + 1;
+            $matching = $variants[$signature][$occurrence] ?? [];
+            if (count($matching) !== count(Profession::cases()) || ! isset($section['timeline'])) {
+                continue;
+            }
+
+            $events = [];
+            foreach ($matching as $profession => $variant) {
+                $rewardIndex = 0;
+                foreach ($variant['timeline'] as $entry) {
+                    if ($entry['type'] === 'reward_items') {
+                        $key = json_encode($entry['items']);
+                        $events[$rewardIndex][$key] ??= ['items' => $entry['items'], 'professions' => []];
+                        $events[$rewardIndex][$key]['professions'][] = $profession;
+                        $rewardIndex++;
+                    }
+                }
+            }
+
+            if (! collect($events)->contains(fn (array $alternatives): bool => count($alternatives) > 1)) {
+                continue;
+            }
+            $rewardIndex = 0;
+            $timeline = [];
+            foreach ($section['timeline'] as $entry) {
+                if (isset($entry['requirements'])) {
+                    $entry['requirements'] = array_values(array_filter($entry['requirements'], fn (array $rule): bool => $rule['type'] !== 'profession'));
+                    if ($entry['type'] === 'condition' && $entry['requirements'] === []) {
+                        continue;
+                    }
+                }
+                if ($entry['type'] === 'reward_items') {
+                    $alternatives = array_values($events[$rewardIndex++] ?? []);
+                    if (count($alternatives) > 1) {
+                        $entry['items'] = [];
+                        $entry['alternatives'] = $alternatives;
+                    }
+                }
+                $timeline[] = $entry;
+            }
+            $section['timeline'] = $timeline;
+        }
+
+        return $sections;
+    }
+
+    private function professionSectionSignature(array $section): string
+    {
+        $timeline = [];
+        foreach ($section['timeline'] ?? [] as $entry) {
+            unset($entry['node_id'], $entry['option_id']);
+            if (isset($entry['requirements'])) {
+                $entry['requirements'] = array_values(array_filter($entry['requirements'], fn (array $rule): bool => $rule['type'] !== 'profession'));
+                if ($entry['type'] === 'condition' && $entry['requirements'] === []) {
+                    continue;
+                }
+            }
+            if ($entry['type'] === 'reward_items') {
+                $entry['items'] = [];
+            }
+            $timeline[] = $entry;
+        }
+
+        return json_encode([$section['type'], $section['dialog_id'] ?? null, $section['step_id'] ?? null, $timeline]);
     }
 
     /**

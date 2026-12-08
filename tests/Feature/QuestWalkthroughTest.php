@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Models\WorldTemplate;
 use App\Services\QuestWalkthrough\QuestWalkthroughDataLoader;
 use App\Services\QuestWalkthrough\QuestWalkthroughService;
+use App\Services\QuestWalkthrough\QuestWalkthroughTipService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -139,6 +140,23 @@ class QuestWalkthroughTest extends TestCase
     public function test_job_is_unique_per_world(): void
     {
         $this->assertSame('retro', (new RefreshQuestWalkthroughsJob('retro'))->uniqueId());
+    }
+
+    public function test_walkthrough_tips_are_batched_and_keep_complete_item_attributes(): void
+    {
+        DB::table('base_items')->insert(['id' => 17, 'name' => 'Zegar', 'src' => 'clock.gif', 'attributes' => json_encode(['strength' => 50]), 'price' => 100]);
+        $walkthrough = ['references' => ['items' => (object) [17 => ['sources' => []], 999 => ['sources' => []]]], 'sections' => array_fill(0, 25, ['npcs' => [['base_npc_id' => 3]]])];
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        $tips = app(QuestWalkthroughTipService::class)->forWalkthrough($this->connection, $walkthrough);
+        $queries = DB::getQueryLog();
+        DB::disableQueryLog();
+
+        $this->assertCount(2, $queries);
+        $this->assertSame(50, $tips['items']->{17}['attributes']['strength']);
+        $this->assertObjectNotHasProperty('999', $tips['items']);
+        $this->assertSame('Karczmarz', $tips['npcs']->{3}['name']);
+        $this->assertCount(1, (array) $tips['npcs']);
     }
 
     public function test_loot_is_loaded_from_the_source_table_and_invalidates_the_walkthrough_signature(): void
@@ -397,6 +415,10 @@ class QuestWalkthroughTest extends TestCase
         $timestamped('base_items', function (Blueprint $t): void {
             $t->string('name');
             $t->string('src')->nullable();
+            $t->json('attributes')->nullable();
+            $t->integer('price')->default(0);
+            $t->string('currency')->nullable();
+            $t->softDeletes();
         });
     }
 }

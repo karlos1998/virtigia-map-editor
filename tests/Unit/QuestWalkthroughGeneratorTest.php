@@ -86,13 +86,20 @@ class QuestWalkthroughGeneratorTest extends TestCase
         ])->generate(self::QUEST);
 
         $this->assertTrue($walkthrough['finished']);
-        $this->assertSame(3, $walkthrough['generator_version']);
+        $this->assertSame(4, $walkthrough['generator_version']);
         $this->assertSame([
             ['item_id' => 901, 'quantity' => 1],
             ['item_id' => 902, 'quantity' => 1, 'professions' => ['Wojownik', 'Tancerz Ostrzy', 'Łowca']],
             ['item_id' => 903, 'quantity' => 1, 'professions' => ['Paladyn', 'Mag', 'Tropiciel']],
         ], $walkthrough['summary']['rewards']['items']);
         $this->assertArrayHasKey(903, (array) $walkthrough['references']['items']);
+        $events = array_values(array_filter($walkthrough['sections'][1]['timeline'], fn (array $entry): bool => $entry['type'] === 'reward_items'));
+        $this->assertSame([], $events[0]['items']);
+        $this->assertSame([
+            ['items' => [['item_id' => 902, 'quantity' => 1]], 'professions' => ['Wojownik', 'Tancerz Ostrzy', 'Łowca']],
+            ['items' => [['item_id' => 903, 'quantity' => 1]], 'professions' => ['Paladyn', 'Mag', 'Tropiciel']],
+        ], $events[0]['alternatives']);
+        $this->assertSame([], array_filter($walkthrough['sections'][1]['timeline'], fn (array $entry): bool => collect($entry['requirements'] ?? [])->contains('type', 'profession')));
     }
 
     public function test_a_minigame_walkthrough_takes_only_the_exact_success_handle(): void

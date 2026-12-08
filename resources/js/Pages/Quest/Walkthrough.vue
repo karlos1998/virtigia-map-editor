@@ -17,6 +17,7 @@ import type {
 const props = defineProps<{
     quest: { id: number; name: string; updated_at: string };
     walkthrough: WalkthroughResource | null;
+    tips: { items: Record<string, any>; npcs: Record<string, any> };
     meta: {
         available: boolean;
         live_preview: boolean;
@@ -62,6 +63,8 @@ const regenerate = () => {
 
 const items = computed<Record<string, WalkthroughItemReference>>(() => (props.walkthrough?.references?.items as Record<string, WalkthroughItemReference>) ?? {});
 const item = (id: number): WalkthroughItemReference => items.value[id] ?? { id, name: `Przedmiot #${id}`, src: null, sources: [], sources_total: 0 };
+const itemTip = (id: number | undefined) => id ? props.tips.items[id] : undefined;
+const npcTip = (npc: WalkthroughNpc) => npc.base_npc_id ? props.tips.npcs[npc.base_npc_id] : undefined;
 
 const summary = computed(() => props.walkthrough?.summary);
 
@@ -230,7 +233,7 @@ const referencedItems = computed(() => Object.values(items.value));
                         <li v-if="summary.rewards.gold"><strong>{{ fmt(summary.rewards.gold) }}</strong> złota</li>
                         <li v-if="summary.rewards.honor_points"><strong>{{ fmt(summary.rewards.honor_points) }}</strong> punktów honoru</li>
                         <li v-for="reward in summary.rewards.items" :key="`${reward.item_id}-${reward.quantity}`" :class="{ 'basis-full': reward.professions?.length }">
-                            <span class="inline-flex items-center gap-1">
+                            <span v-tip.item.top.show-id="itemTip(reward.item_id)" class="inline-flex items-center gap-1">
                                 <img v-if="item(reward.item_id).src" :src="item(reward.item_id).src!" width="24" height="24" alt="" />
                                 <strong v-if="reward.quantity > 1">{{ reward.quantity }}×</strong> {{ item(reward.item_id).name }}
                             </span>
@@ -263,7 +266,7 @@ const referencedItems = computed(() => Object.values(items.value));
                                 </p>
 
                                 <div class="mt-2 flex flex-col gap-1">
-                                    <div v-for="npc in section.npcs" :key="npc.name" class="flex items-center gap-2 text-sm">
+                                    <div v-for="npc in section.npcs" :key="npc.name" v-tip.npc.top.show-id="npcTip(npc)" class="flex items-center gap-2 text-sm">
                                         <img v-if="npc.src" :src="npc.src" :alt="npc.name" class="max-h-10 max-w-10 object-contain" />
                                         <span>
                                             Rozmawiamy z <strong>{{ npc.name }}</strong>: {{ npcLocationsText(npc) }}.
@@ -300,22 +303,38 @@ const referencedItems = computed(() => Object.values(items.value));
                                                 <i class="pi pi-flag mr-1"></i>
                                                 {{ entry.started ? "Rozpoczynamy zadanie" : "Postęp zadania" }}: {{ entry.step?.name }}
                                             </span>
-                                            <span v-else-if="entry.type === 'reward_items'" class="text-green-700 dark:text-green-400">
+                                            <div v-else-if="entry.type === 'reward_items'" class="text-green-700 dark:text-green-400">
+                                                <template v-if="entry.alternatives?.length">
+                                                    Otrzymujemy jedną z nagród, zależnie od profesji:
+                                                    <ul class="mt-1 list-disc pl-5">
+                                                        <li v-for="(alternative, alternativeIndex) in entry.alternatives" :key="alternativeIndex">
+                                                            <strong>{{ alternative.professions.join(', ') }}</strong>:
+                                                            <span v-for="given in alternative.items" :key="given.item_id" v-tip.item.top.show-id="itemTip(given.item_id)" class="ml-1 inline-flex items-center gap-1">
+                                                                <img v-if="item(given.item_id).src" :src="item(given.item_id).src!" width="20" height="20" alt="" />
+                                                                {{ given.quantity > 1 ? `${given.quantity}× ` : "" }}{{ item(given.item_id).name }}
+                                                            </span>
+                                                        </li>
+                                                    </ul>
+                                                </template>
+                                                <template v-else>
                                                 <i class="pi pi-gift mr-1"></i>Otrzymujemy:
-                                                <span v-for="given in entry.items" :key="given.item_id" class="ml-1 inline-flex items-center gap-1">
+                                                <span v-for="given in entry.items" :key="given.item_id" v-tip.item.top.show-id="itemTip(given.item_id)" class="ml-1 inline-flex items-center gap-1">
                                                     <img v-if="item(given.item_id).src" :src="item(given.item_id).src!" class="h-5 w-5" alt="" />
                                                     {{ given.quantity > 1 ? `${given.quantity}× ` : "" }}{{ item(given.item_id).name }}
                                                 </span>
-                                            </span>
+                                                </template>
+                                            </div>
                                             <span v-else-if="entry.type === 'cost_items'" class="text-orange-700 dark:text-orange-400">
                                                 <i class="pi pi-arrow-right-arrow-left mr-1"></i>Oddajemy:
-                                                {{ entry.items.map((given) => `${given.quantity > 1 ? `${given.quantity}× ` : ""}${item(given.item_id).name}`).join(", ") }}
+                                                <span v-for="(given, givenIndex) in entry.items" :key="given.item_id" v-tip.item.top.show-id="itemTip(given.item_id)">
+                                                    {{ givenIndex ? ', ' : '' }}{{ given.quantity > 1 ? `${given.quantity}× ` : "" }}{{ item(given.item_id).name }}
+                                                </span>
                                             </span>
                                             <span v-else-if="entry.type === 'reward_exp'" class="text-green-700 dark:text-green-400"><i class="pi pi-star mr-1"></i>+{{ fmt(entry.value) }} doświadczenia</span>
                                             <span v-else-if="entry.type === 'reward_exp_percent'" class="text-green-700 dark:text-green-400"><i class="pi pi-star mr-1"></i>+{{ entry.value }}% doświadczenia</span>
                                             <span v-else-if="entry.type === 'reward_gold'" class="text-green-700 dark:text-green-400"><i class="pi pi-wallet mr-1"></i>+{{ fmt(entry.value) }} złota</span>
                                             <span v-else-if="entry.type === 'reward_honor_points'" class="text-green-700 dark:text-green-400"><i class="pi pi-shield mr-1"></i>+{{ fmt(entry.value) }} punktów honoru</span>
-                                            <span v-else-if="entry.type === 'reward_blessing'" class="text-green-700 dark:text-green-400"><i class="pi pi-sparkles mr-1"></i>Błogosławieństwo: {{ item(entry.item_id).name }}</span>
+                                            <span v-else-if="entry.type === 'reward_blessing'" v-tip.item.top.show-id="itemTip(entry.item_id)" class="text-green-700 dark:text-green-400"><i class="pi pi-sparkles mr-1"></i>Błogosławieństwo: {{ item(entry.item_id).name }}</span>
                                             <span v-else-if="entry.type === 'reward_outfit'" class="text-green-700 dark:text-green-400"><i class="pi pi-user mr-1"></i>Postać otrzymuje strój</span>
                                             <span v-else-if="entry.type === 'cost_gold'" class="text-orange-700 dark:text-orange-400"><i class="pi pi-wallet mr-1"></i>Płacimy {{ fmt(entry.value) }} złota</span>
                                             <span v-else-if="entry.type === 'cost_honor_points'" class="text-orange-700 dark:text-orange-400"><i class="pi pi-shield mr-1"></i>Wydajemy {{ fmt(entry.value) }} punktów honoru</span>
@@ -355,7 +374,7 @@ const referencedItems = computed(() => Object.values(items.value));
                             <!-- Kill -->
                             <template v-else-if="section.type === 'kill'">
                                 <ul v-if="section.loot?.length" class="mb-3 list-disc pl-5">
-                                    <li v-for="loot in section.loot" :key="`${loot.base_npc_id}-${loot.item_id}`">
+                                    <li v-for="loot in section.loot" :key="`${loot.base_npc_id}-${loot.item_id}`" v-tip.item.top.show-id="itemTip(loot.item_id)">
                                         {{ loot.guaranteed ? "Po walce odbierz gwarantowany łup:" : "Możliwy łup (nie jest gwarantowany):" }}
                                         {{ loot.quantity }}× {{ item(loot.item_id).name }}.
                                         Zachowaj przedmiot do dalszej części zadania.
@@ -366,7 +385,7 @@ const referencedItems = computed(() => Object.values(items.value));
                                 <ul class="mt-2 flex flex-col gap-3 text-sm">
                                     <li v-for="target in section.targets" :key="`${target.base_npc_id}-${target.mob_species_id}`" class="rounded-md bg-surface-50 px-3 py-2 dark:bg-surface-800">
                                         <div class="font-semibold">{{ target.quantity }}× {{ target.name }}</div>
-                                        <div v-for="npc in target.npcs" :key="npc.base_npc_id" class="mt-1 flex items-start gap-2">
+                                        <div v-for="npc in target.npcs" :key="npc.base_npc_id" v-tip.npc.top.show-id="npcTip(npc)" class="mt-1 flex items-start gap-2">
                                             <img v-if="npc.src" :src="npc.src" :alt="npc.name" class="max-h-10 max-w-10 object-contain" />
                                             <div>
                                                 <div>{{ npc.name }}<span v-if="npc.lvl"> ({{ npc.lvl }} lvl)</span>: {{ npcLocationsText(npc) }}</div>
@@ -396,7 +415,7 @@ const referencedItems = computed(() => Object.values(items.value));
             <div v-if="referencedItems.length" class="card">
                 <h2 class="mb-3 text-xl font-bold">Przedmioty w zadaniu</h2>
                 <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-                    <div v-for="reference in referencedItems" :key="reference.id" class="flex gap-3 rounded-md border border-surface-200 p-3 dark:border-surface-700">
+                    <div v-for="reference in referencedItems" :key="reference.id" v-tip.item.top.show-id="itemTip(reference.id)" class="flex gap-3 rounded-md border border-surface-200 p-3 dark:border-surface-700">
                         <img v-if="reference.src" :src="reference.src" :alt="reference.name" class="h-8 w-8 shrink-0" />
                         <div class="min-w-0 text-sm">
                             <div class="font-semibold">{{ reference.name }} <span class="font-normal text-surface-400">#{{ reference.id }}</span></div>

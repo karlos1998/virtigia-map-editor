@@ -7,6 +7,7 @@ use App\Models\Quest;
 use App\Models\QuestWalkthrough;
 use App\Services\QuestWalkthrough\QuestWalkthroughGenerator;
 use App\Services\QuestWalkthrough\QuestWalkthroughService;
+use App\Services\QuestWalkthrough\QuestWalkthroughTipService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -14,7 +15,7 @@ use Inertia\Response;
 
 class QuestWalkthroughController extends Controller
 {
-    public function __construct(private readonly QuestWalkthroughService $service) {}
+    public function __construct(private readonly QuestWalkthroughService $service, private readonly QuestWalkthroughTipService $tips) {}
 
     public function show(Request $request, Quest $quest): Response
     {
@@ -26,6 +27,7 @@ class QuestWalkthroughController extends Controller
         return Inertia::render('Quest/Walkthrough', [
             'quest' => ['id' => $quest->id, 'name' => $quest->name, 'updated_at' => $quest->updated_at],
             'walkthrough' => $this->withAssetUrls($walkthrough),
+            'tips' => $this->tips->forWalkthrough($connection, $walkthrough),
             'meta' => [
                 'available' => $available,
                 'is_public' => $quest->walkthrough_is_public ?? true,
