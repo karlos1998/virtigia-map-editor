@@ -11,7 +11,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 
-#[Description('Validate and save a previewable Virtigia content change set. This never changes game-world data. Supports copy_map_bundle for cross-world map, asset, NPC and transition copying, same-world clone_map, create_hotel with assigned room entrances, map creation, renaming, image replacement and collisions, BaseNPC creation from supplied graphics, directed transitions, quests, dialogs, placed NPCs and guarded single-location NPC moves, BaseItems including clones with new outfit uploads, shops and loot. In profession nodes set each option label to its exact enum code (w, p, m, b, t, h), once per code.')]
+#[Description('Validate and save a previewable Virtigia content change set. This never changes game-world data. Supports create_shop with explicit pricing and temporary shop_key references for inventory/dialog nodes, copy_map_bundle for cross-world map, asset, NPC and transition copying, same-world clone_map, create_hotel with assigned room entrances, map creation, renaming, image replacement and collisions, BaseNPC creation from supplied graphics, directed transitions, quests, dialogs, placed NPCs and guarded single-location NPC moves, BaseItems including clones with new outfit uploads, shops and loot. In profession nodes set each option label to its exact enum code (w, p, m, b, t, h), once per code.')]
 class DraftChangeSetTool extends VirtigiaTool
 {
     protected string $name = 'draft_change_set';
@@ -76,6 +76,7 @@ class DraftChangeSetTool extends VirtigiaTool
                         'create_base_item',
                         'clone_base_item',
                         'update_base_item',
+                        'create_shop',
                         'attach_item_to_shop',
                         'attach_item_to_base_npc_loot',
                         'create_map',
@@ -106,6 +107,7 @@ class DraftChangeSetTool extends VirtigiaTool
                     'source_base_item_id' => $schema->integer()->min(1)->description('Existing BaseItem to clone.'),
                     'transition_id' => $schema->integer()->min(1)->description('Existing transition ID for update_map_transition or delete_map_transition.'),
                     'shop_id' => $schema->integer()->min(1),
+                    'shop_key' => $schema->string()->description('Temporary key of a shop created earlier in this change set; use instead of shop_id for attach_item_to_shop.'),
                     'position' => $schema->integer()->min(0)->max(79)->description('Shop slot. position = row × 8 + column.'),
                     'row' => $schema->integer()->min(0)->max(9),
                     'column' => $schema->integer()->min(0)->max(7),
@@ -120,6 +122,12 @@ class DraftChangeSetTool extends VirtigiaTool
                     ])),
                     'data' => $schema->object([
                         'name' => $schema->string(),
+                        'buy_price_percent' => $schema->integer()->min(0)->max(100)->description('create_shop: required percentage of item value paid to a player selling an item.'),
+                        'sell_price_percent' => $schema->integer()->min(100)->max(1000)->description('create_shop: required percentage charged when a player buys an item.'),
+                        'max_buy_price' => $schema->integer()->min(0)->max(1000000)->description('create_shop: required maximum amount paid for one item sold by a player.'),
+                        'binds_items_permanently' => $schema->boolean()->description('create_shop: bind purchased items permanently; defaults to false. Does not change BaseItem attributes.'),
+                        'currency_item_id' => $schema->integer()->min(1)->nullable()->description('create_shop: optional existing custom currency BaseItem; null uses ordinary item currencies.'),
+                        'currency_item_key' => $schema->string()->description('create_shop: optional custom currency BaseItem created earlier; mutually exclusive with non-null currency_item_id.'),
                         'location_id' => $schema->integer()->min(1)->description('move_npc_location/remove_npc_location: one existing location owned by top-level npc_id. Removal requires only location_id and expected_map_id/expected_x/expected_y.'),
                         'expected_map_id' => $schema->integer()->min(1),
                         'expected_x' => $schema->integer()->min(0),
@@ -149,7 +157,7 @@ class DraftChangeSetTool extends VirtigiaTool
                             'auto_advance_to_step_key' => $schema->string()->nullable()->description('create_quest only; requires auto_advance_next_day.'),
                             'auto_advance_to_step_id' => $schema->integer()->min(1)->nullable()->description('patch_quest only; requires auto_advance_next_day.'),
                         ])->withoutAdditionalProperties()),
-                        'nodes' => $schema->array()->items($schema->object())->description('Dialog nodes; a hotel node may use hotel_key for a hotel created earlier in this change set.'),
+                        'nodes' => $schema->array()->items($schema->object())->description('Dialog nodes; a shop node may use shop_key for a shop created earlier in this change set. A hotel node may use hotel_key for a hotel created earlier in this change set.'),
                         'edges' => $schema->array()->items($schema->object())->description('Dialog edges.'),
                         'delete_node_ids' => $schema->array()->items($schema->integer()->min(1)),
                         'delete_option_ids' => $schema->array()->items($schema->integer()->min(1)),

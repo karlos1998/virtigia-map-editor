@@ -407,6 +407,10 @@ class GameContentSearchService
                 'id' => $shop->id,
                 'name' => $shop->name,
                 'currency_item_id' => $shop->currency_item_id,
+                'buy_price_percent' => (int) $shop->buy_price_percent,
+                'sell_price_percent' => (int) $shop->sell_price_percent,
+                'max_buy_price' => (int) $shop->max_buy_price,
+                'binds_items_permanently' => (bool) $shop->binds_items_permanently,
                 'grid' => ['rows' => 10, 'columns' => 8, 'minimum_position' => 0, 'maximum_position' => 79],
                 'items' => $shop->items->map(fn (BaseItem $baseItem): array => [
                     'id' => $baseItem->id,
@@ -571,9 +575,9 @@ class GameContentSearchService
                     'requirements' => 'At least one option; content is 3-2000 characters when present.',
                 ],
                 'shop' => [
-                    'purpose' => 'Opens an existing shop.',
-                    'fields' => ['shop_id'],
-                    'requirements' => 'shop_id must identify an existing shop. Preserve it when editing neighboring dialogue.',
+                    'purpose' => 'Opens a shop.',
+                    'fields' => ['shop_id', 'shop_key'],
+                    'requirements' => 'Use exactly one existing shop_id or shop_key of a create_shop operation earlier in the change set. A patch can omit both to preserve the existing shop.',
                 ],
                 'hotel' => [
                     'purpose' => 'Opens the rental panel for the hotel.',
@@ -711,6 +715,7 @@ class GameContentSearchService
             'supported_authoring' => [
                 'quests and automatic kill/time/next-day progress',
                 'dialog graph patches and all node/rule/action fields described above',
+                'create_shop with explicit buy_price_percent (0-100), sell_price_percent (100-1000), max_buy_price (0-1000000), optional binds_items_permanently and currency_item_id/currency_item_key; attach items and reference the new shop via shop_key',
                 'existing shop/hotel assignment inside dialog nodes',
                 'renaming existing maps without changing their IDs',
                 'update_map_image with map_id, data.expected_src and data.image_data_uri; PNG/JPEG dimensions must exactly match the map',

@@ -89,13 +89,207 @@ class VirtigiaContentServerTest extends TestCase
         $this->assertContains('rename_map', $operationTypes);
         $this->assertContains('update_map_image', $operationTypes);
         $this->assertContains('create_hotel', $operationTypes);
+        $this->assertContains('create_shop', $operationTypes);
+        $this->assertArrayHasKey('shop_key', data_get($draftSchema, 'properties.operations.items.properties'));
         $this->assertContains('replace_hotel_rooms', $operationTypes);
         $this->assertContains('move_npc_location', $operationTypes);
         $this->assertContains('remove_npc_location', $operationTypes);
         $operationData = data_get($draftSchema, 'properties.operations.items.properties.data.properties');
+        $this->assertArrayHasKey('buy_price_percent', $operationData);
+        $this->assertArrayHasKey('currency_item_key', $operationData);
         $this->assertArrayHasKey('replace_map_ids', $operationData);
         $this->assertArrayHasKey('npc_links', $operationData);
         $this->assertArrayHasKey('transition_overrides', $operationData);
+    }
+
+    public function test_mcp_shop_creation_inventory_dialog_and_revert(): void
+    {
+        Storage::fake('s3');
+        app(McpWorldService::class)->use('test');
+        $user = User::factory()->create();
+        $service = app(AiChangeSetService::class);
+        try {
+            $operations = [
+                ['type' => 'create_base_item', 'key' => 'ink', 'data' => [
+                    'name' => 'Kałamarz testowy MCP', 'image_data_uri' => $this->itemImageDataUri(),
+                    'category' => 'neutrals', 'rarity' => 'common', 'price' => 750000, 'currency' => 'gold', 'attributes' => [],
+                ]],
+                ['type' => 'create_shop', 'key' => 'scribe', 'data' => [
+                    'name' => 'Sklep skryby MCP', 'buy_price_percent' => 70,
+                    'sell_price_percent' => 100, 'max_buy_price' => 100000,
+                    'binds_items_permanently' => false, 'currency_item_key' => 'ink',
+                ]],
+                ['type' => 'attach_item_to_shop', 'shop_key' => 'scribe', 'item_key' => 'ink', 'row' => 1, 'column' => 2],
+                ['type' => 'create_dialog', 'key' => 'scribe-dialog', 'data' => [
+                    'name' => 'Rozmowa skryby MCP',
+                    'nodes' => [
+                        ['key' => 'start', 'type' => 'start'],
+                        ['key' => 'greeting', 'type' => 'special', 'content' => 'Czego potrzebujesz?', 'options' => [['key' => 'buy', 'label' => 'Chcę kupić kałamarz.']]],
+                        ['key' => 'shop', 'type' => 'shop', 'shop_key' => 'scribe'],
+                    ],
+                    'edges' => [
+                        ['source_node_key' => 'start', 'target_node_key' => 'greeting'],
+                        ['source_node_key' => 'greeting', 'source_option_key' => 'buy', 'target_node_key' => 'shop'],
+                    ],
+                ]],
+            ];
+            $count = Shop::query()->count();
+            $draft = $service->draft($user, 'test', 'Sklep MCP', null, $operations);
+            $this->assertSame($count, Shop::query()->count());
+            $applied = $service->apply($user, $draft->id, $draft->revision);
+            $refs = $applied->result['references'];
+            $shop = Shop::query()->findOrFail($refs['shops']['scribe']);
+            $this->assertSame($refs['items']['ink'], $shop->currency_item_id);
+            $this->assertFalse($shop->binds_items_permanently);
+            $inventory = app(GameContentSearchService::class)->shopInventory('test', $shop->id)['shop'];
+            $this->assertSame(70, $inventory['buy_price_percent']);
+            $this->assertSame(100, $inventory['sell_price_percent']);
+            $this->assertSame(100000, $inventory['max_buy_price']);
+            $this->assertFalse($inventory['binds_items_permanently']);
+            $this->assertSame([10], $inventory['occupied_positions']);
+            $this->assertCount(79, $inventory['free_positions']);
+            $dialog = Dialog::query()->findOrFail($refs['dialogs']['scribe-dialog']);
+            $node = $dialog->nodes()->where('type', 'shop')->sole();
+            $this->assertSame($shop->id, $node->shop_id);
+
+            $patch = $service->draft($user, 'test', 'Zachowanie sklepu', null, [[
+                'type' => 'patch_dialog', 'dialog_id' => $dialog->id,
+                'data' => ['nodes' => [['id' => $node->id, 'position' => ['x' => 100, 'y' => 200]]]],
+            ]]);
+            $service->apply($user, $patch->id, $patch->revision);
+            $this->assertSame($shop->id, $node->fresh()->shop_id);
+            $service->revert($user, $patch->id);
+
+            $shop->update(['name' => 'Zmieniony sklep MCP']);
+            try {
+                $service->revert($user, $draft->id);
+                $this->fail('Edited shops must block rollback.');
+            } catch (ValidationException) {
+                $this->assertNotNull($shop->fresh());
+            }
+            $shop->getConnection()->table('shops')->where('id', $shop->id)->update($applied->after_snapshot['shops'][0]);
+            $outside = Dialog::query()->create(['name' => 'Obcy dialog sklepu MCP']);
+            $outsideNode = $outside->nodes()->create(['type' => 'shop', 'shop_id' => $shop->id, 'position' => ['x' => 0, 'y' => 0]]);
+            try {
+                $service->revert($user, $draft->id);
+                $this->fail('Outside dialog references must block rollback.');
+            } catch (ValidationException) {
+                $this->assertNotNull($shop->fresh());
+            }
+            $outsideNode->delete();
+            $outside->delete();
+            $extra = new ShopItem;
+            $extra->forceFill(['shop_id' => $shop->id, 'item_id' => $refs['items']['ink'], 'position' => 11])->save();
+            try {
+                $service->revert($user, $draft->id);
+                $this->fail('Later inventory additions must block rollback.');
+            } catch (ValidationException) {
+                $this->assertNotNull($shop->fresh());
+            }
+            $extra->delete();
+            $service->revert($user, $draft->id);
+            $this->assertNull(Shop::query()->find($shop->id));
+            $this->assertFalse(ShopItem::query()->where('shop_id', $shop->id)->exists());
+            $this->assertNull(Dialog::query()->find($dialog->id));
+        } finally {
+            $dialogs = Dialog::query()->whereIn('name', ['Rozmowa skryby MCP', 'Obcy dialog sklepu MCP'])->get();
+            foreach ($dialogs as $dialog) {
+                $dialog->edges()->delete();
+                foreach ($dialog->nodes as $node) {
+                    $node->options()->delete();
+                }
+                $dialog->nodes()->delete();
+                $dialog->delete();
+            }
+            $shops = Shop::query()->whereIn('name', ['Sklep skryby MCP', 'Zmieniony sklep MCP'])->pluck('id');
+            ShopItem::query()->whereIn('shop_id', $shops)->delete();
+            Shop::query()->whereKey($shops)->delete();
+            BaseItem::withTrashed()->where('name', 'Kałamarz testowy MCP')->forceDelete();
+            DynamicModel::clearGlobalConnection();
+        }
+    }
+
+    public function test_mcp_shop_can_be_created_with_gold_and_connected_to_an_existing_dialog(): void
+    {
+        app(McpWorldService::class)->use('test');
+        $service = app(AiChangeSetService::class);
+        $user = User::factory()->create();
+        $dialog = Dialog::query()->create(['name' => 'Stary dialog sklepu MCP']);
+        $node = $dialog->nodes()->create(['type' => 'special', 'content' => 'Witaj w sklepie.', 'position' => ['x' => 0, 'y' => 0]]);
+        try {
+            $operations = [
+                ['type' => 'create_shop', 'key' => 'gold-shop', 'data' => [
+                    'name' => 'Złoty sklep MCP', 'buy_price_percent' => 0, 'sell_price_percent' => 1000,
+                    'max_buy_price' => 0, 'binds_items_permanently' => true,
+                ]],
+                ['type' => 'patch_dialog', 'dialog_id' => $dialog->id, 'data' => [
+                    'nodes' => [['id' => $node->id, 'type' => 'shop', 'shop_key' => 'gold-shop']],
+                ]],
+            ];
+            $draft = $service->draft($user, 'test', 'Sklep w starym dialogu', null, $operations);
+            $applied = $service->apply($user, $draft->id, $draft->revision);
+            $shopId = $applied->result['references']['shops']['gold-shop'];
+            $shop = Shop::query()->findOrFail($shopId);
+            $this->assertTrue($shop->binds_items_permanently);
+            $this->assertNull($shop->currency_item_id);
+            $this->assertSame($shopId, $node->fresh()->shop_id);
+            $this->assertSame('shop', $node->fresh()->type);
+            $this->assertCount(80, app(GameContentSearchService::class)->shopInventory('test', $shopId)['shop']['free_positions']);
+            $service->revert($user, $draft->id);
+            $this->assertNull(Shop::query()->find($shopId));
+            $this->assertSame('special', $node->fresh()->type);
+            $this->assertSame('Witaj w sklepie.', $node->fresh()->content);
+            $this->assertNull($node->fresh()->shop_id);
+        } finally {
+            $dialog->nodes()->delete();
+            $dialog->delete();
+            Shop::query()->where('name', 'Złoty sklep MCP')->delete();
+            DynamicModel::clearGlobalConnection();
+        }
+    }
+
+    public function test_mcp_shop_validation_rejects_bad_settings_references_and_inventory(): void
+    {
+        app(McpWorldService::class)->use('test');
+        try {
+            $service = app(AiChangeSetService::class);
+            $create = ['type' => 'create_shop', 'key' => 'scribe', 'data' => [
+                'name' => 'Sklep walidacja MCP', 'buy_price_percent' => 70, 'sell_price_percent' => 100, 'max_buy_price' => 100000,
+            ]];
+            $this->assertTrue($service->validateOperations([$create])['valid']);
+            foreach ([['buy_price_percent' => -1], ['buy_price_percent' => 101], ['sell_price_percent' => 99], ['sell_price_percent' => 1001], ['max_buy_price' => 1000001], ['binds_items_permanently' => 'yes'], ['name' => ' '], ['unexpected' => true], ['currency_item_id' => 2147483647], ['currency_item_key' => 'missing']] as $fields) {
+                $bad = $create;
+                $bad['data'] = array_replace($bad['data'], $fields);
+                $this->assertFalse($service->validateOperations([$bad])['valid'], json_encode($fields));
+            }
+            $this->assertFalse($service->validateOperations([$create, $create])['valid']);
+            foreach ([
+                ['key' => 'shop', 'type' => 'shop', 'shop_key' => 'missing'],
+                ['key' => 'shop', 'type' => 'shop'],
+                ['key' => 'shop', 'type' => 'shop', 'shop_key' => 'scribe', 'shop_id' => 2147483647],
+                ['key' => 'shop', 'type' => 'special', 'shop_key' => 'scribe'],
+            ] as $node) {
+                $dialog = ['type' => 'create_dialog', 'key' => 'dialog', 'data' => ['name' => 'Dialog', 'nodes' => [$node]]];
+                $this->assertFalse($service->validateOperations([$create, $dialog])['valid'], json_encode($node));
+            }
+            $dialog = ['type' => 'create_dialog', 'key' => 'dialog', 'data' => ['name' => 'Dialog', 'nodes' => [['key' => 'shop', 'type' => 'shop', 'shop_key' => 'scribe']]]];
+            $this->assertTrue($service->validateOperations([$create, $dialog])['valid']);
+            $this->assertFalse($service->validateOperations([$dialog, $create])['valid']);
+            $item = BaseItem::query()->create([
+                'name' => 'Towar walidacja MCP', 'src' => 'items/test.png', 'stats' => '', 'cl' => 0, 'pr' => 0,
+                'edited_manually' => true, 'attributes' => [], 'category' => 'neutrals', 'rarity' => 'common', 'price' => 100, 'currency' => 'gold',
+            ]);
+            $attach = ['type' => 'attach_item_to_shop', 'shop_key' => 'scribe', 'item_id' => $item->id, 'position' => 0];
+            $this->assertTrue($service->validateOperations([$create, $attach])['valid']);
+            $this->assertFalse($service->validateOperations([$create, $attach, $attach])['valid']);
+            $duplicate = array_replace($attach, ['position' => 1]);
+            $this->assertFalse($service->validateOperations([$create, $attach, $duplicate])['valid']);
+            $this->assertFalse($service->validateOperations([$create, array_replace($attach, ['position' => 80])])['valid']);
+            $this->assertFalse($service->validateOperations([$create, array_replace($attach, ['shop_id' => 2147483647])])['valid']);
+        } finally {
+            BaseItem::withTrashed()->where('name', 'Towar walidacja MCP')->forceDelete();
+            DynamicModel::clearGlobalConnection();
+        }
     }
 
     public function test_protected_resource_metadata_points_to_virtigia_oauth(): void

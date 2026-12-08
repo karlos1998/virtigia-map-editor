@@ -69,6 +69,7 @@ class AiChangeSetService
         'create_base_item',
         'clone_base_item',
         'update_base_item',
+        'create_shop',
         'attach_item_to_shop',
         'attach_item_to_base_npc_loot',
         'create_map',
@@ -234,6 +235,15 @@ class AiChangeSetService
             $result = $changeSet->result ?? [];
             $before = $changeSet->before_snapshot ?? [];
 
+            if (data_get($result, 'created.shops', []) !== []) {
+                Shop::query()->whereKey($result['created']['shops'])->orderBy('id')->lockForUpdate()->get();
+                ShopItem::query()->whereIn('shop_id', $result['created']['shops'])->orderBy('id')->lockForUpdate()->get();
+                if ($this->canonicalJson($this->snapshotTouchedEntities($result)) !== $this->canonicalJson($changeSet->after_snapshot ?? [])) {
+                    throw ValidationException::withMessages(['change_set' => 'Dane sklepu zmieniły się przed cofnięciem zmian.']);
+                }
+                $this->assertCreatedEntitiesHaveNoOutsideReferences($result);
+            }
+
             if ($result['map_bundle'] ?? false) {
                 $mapIds = array_merge(data_get($result, 'created.maps', []), data_get($result, 'updated.maps', []));
                 GameMap::query()->whereKey([...$mapIds, ...data_get($result, 'map_bundle_external_map_ids', [])])->orderBy('id')->lockForUpdate()->get();
@@ -290,6 +300,7 @@ class AiChangeSetService
             Quest::query()->whereIn('id', data_get($result, 'created.quests', []))->delete();
 
             ShopItem::query()->whereIn('id', data_get($result, 'created.shop_items', []))->delete();
+            Shop::query()->whereKey(data_get($result, 'created.shops', []))->delete();
             BaseNpcLoot::query()->whereIn('id', data_get($result, 'created.base_npc_loots', []))->delete();
 
             foreach (BaseNpc::query()->whereIn('id', data_get($result, 'created.base_npcs', []))->get() as $baseNpc) {
@@ -491,6 +502,7 @@ class AiChangeSetService
         $baseNpcKeys = [];
         $plannedMaps = [];
         $hotelKeys = [];
+        $shopKeys = [];
         $transitionKeys = [];
         $hotelDoorReferences = [];
         $deletedTransitionIds = [];
@@ -507,7 +519,7 @@ class AiChangeSetService
             $data = $operation['data'] ?? [];
             $prefix = 'Operacja '.($index + 1);
 
-            if (in_array($type, ['create_quest', 'create_dialog', 'create_base_item', 'clone_base_item', 'create_map', 'clone_map', 'create_hotel', 'create_base_npc'], true)) {
+            if (in_array($type, ['create_quest', 'create_dialog', 'create_base_item', 'clone_base_item', 'create_map', 'clone_map', 'create_hotel', 'create_shop', 'create_base_npc'], true)) {
                 $key = $operation['key'] ?? null;
                 if (! is_string($key) || $key === '') {
                     $errors[] = "{$prefix}: pole key jest wymagane dla {$type}.";
@@ -520,6 +532,7 @@ class AiChangeSetService
                     'create_dialog' => $dialogKeys,
                     'create_map', 'clone_map' => $mapKeys,
                     'create_hotel' => $hotelKeys,
+                    'create_shop' => $shopKeys,
                     'create_base_npc' => $baseNpcKeys,
                     default => $itemKeys,
                 };
@@ -537,6 +550,8 @@ class AiChangeSetService
                     $mapKeys[] = $key;
                 } elseif ($type === 'create_hotel') {
                     $hotelKeys[] = $key;
+                } elseif ($type === 'create_shop') {
+                    $shopKeys[] = $key;
                 } else {
                     $baseNpcKeys[] = $key;
                 }
@@ -567,12 +582,17 @@ class AiChangeSetService
                 }
             }
 
+            if ($type === 'create_shop') {
+                $this->validateCreateShopOperation($data, $itemKeys, $prefix, $errors);
+            }
+
             if ($type === 'create_hotel') {
                 $this->validateHotelOperation($data, $itemKeys, $transitionKeys, $hotelDoorReferences, $prefix, $errors);
             }
 
             if (in_array($type, ['create_dialog', 'replace_dialog', 'patch_dialog'], true)) {
                 $this->validateHotelNodeReferences($data, $hotelKeys, $prefix, $errors);
+                $this->validateShopNodeReferences($operation, $shopKeys, $prefix, $errors);
             }
 
             if ($type === 'update_map_image') {
@@ -687,7 +707,7 @@ class AiChangeSetService
             }
 
             if ($type === 'attach_item_to_shop') {
-                $this->validateShopItemOperation($operation, $itemKeys, $plannedShopPositions, $prefix, $errors);
+                $this->validateShopItemOperation($operation, $itemKeys, $shopKeys, $plannedShopPositions, $prefix, $errors);
             }
 
             if ($type === 'attach_item_to_base_npc_loot') {
@@ -1713,41 +1733,42 @@ class AiChangeSetService
 
     /**
      * @param  array<int, string>  $itemKeys
-     * @param  array<int, array{positions: array<int, int>, items: array<int, string>}>  $plannedShopPositions
+     * @param  array<int, string>  $shopKeys
+     * @param  array<string, array{positions: array<int, int>, items: array<int, string>}>  $plannedShopPositions
      * @param  array<int, string>  $errors
      */
     private function validateShopItemOperation(
         array $operation,
         array $itemKeys,
+        array $shopKeys,
         array &$plannedShopPositions,
         string $prefix,
         array &$errors,
     ): void {
-        $shop = Shop::query()->find($operation['shop_id'] ?? null);
-        if ($shop === null) {
-            $errors[] = "{$prefix}: shop_id nie wskazuje istniejącego sklepu.";
-
+        $shopReference = $this->validateShopReference($operation, $shopKeys, $prefix, $errors);
+        if ($shopReference === null) {
             return;
         }
-
+        $shop = isset($operation['shop_id']) ? Shop::query()->find($operation['shop_id']) : null;
         $itemReference = $this->validateItemReference($operation, $itemKeys, $prefix, $errors);
         $position = $this->shopPosition($operation, $prefix, $errors);
         if ($itemReference === null || $position === null) {
             return;
         }
 
-        $shopId = (int) $shop->id;
+        $shopId = $shopReference;
+        $shopName = $shop?->name ?? $operation['shop_key'];
         $plannedShopPositions[$shopId] ??= [
-            'positions' => $shop->items()->pluck('shop_items.position')->map(fn ($value): int => (int) $value)->all(),
-            'items' => $shop->items()->pluck('base_items.id')->map(fn ($value): string => 'id:'.(int) $value)->all(),
+            'positions' => $shop?->items()->pluck('shop_items.position')->map(fn ($value): int => (int) $value)->all() ?? [],
+            'items' => $shop?->items()->pluck('base_items.id')->map(fn ($value): string => 'id:'.(int) $value)->all() ?? [],
         ];
 
         if (in_array($position, $plannedShopPositions[$shopId]['positions'], true)) {
-            $errors[] = "{$prefix}: pozycja {$position} w sklepie [{$shop->name}] jest już zajęta.";
+            $errors[] = "{$prefix}: pozycja {$position} w sklepie [{$shopName}] jest już zajęta.";
         }
 
         if (in_array($itemReference, $plannedShopPositions[$shopId]['items'], true)) {
-            $errors[] = "{$prefix}: ten item jest już przypisany do sklepu [{$shop->name}].";
+            $errors[] = "{$prefix}: ten item jest już przypisany do sklepu [{$shopName}].";
         }
 
         $plannedShopPositions[$shopId]['positions'][] = $position;
@@ -1902,6 +1923,75 @@ class AiChangeSetService
                 $errors[] = "{$roomPrefix}: drzwi są już przypisane do pokoju hotelowego.";
             }
             $hotelDoorReferences[] = $reference;
+        }
+    }
+
+    /** @param array<int, string> $itemKeys @param array<int, string> $errors */
+    private function validateCreateShopOperation(array $data, array $itemKeys, string $prefix, array &$errors): void
+    {
+        $validator = Validator::make(['data' => $data], [
+            'data' => ['required', 'array:name,buy_price_percent,sell_price_percent,max_buy_price,binds_items_permanently,currency_item_id,currency_item_key'],
+            'data.name' => ['required', 'string', 'min:3', 'max:50'],
+            'data.buy_price_percent' => ['required', 'integer', 'min:0', 'max:100'],
+            'data.sell_price_percent' => ['required', 'integer', 'min:100', 'max:1000'],
+            'data.max_buy_price' => ['required', 'integer', 'min:0', 'max:1000000'],
+            'data.binds_items_permanently' => ['sometimes', 'boolean'],
+            'data.currency_item_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'data.currency_item_key' => ['sometimes', 'string'],
+        ]);
+        foreach ($validator->errors()->all() as $error) {
+            $errors[] = "{$prefix}: {$error}";
+        }
+        if ($validator->fails()) {
+            return;
+        }
+        if (isset($data['currency_item_key']) || isset($data['currency_item_id'])) {
+            $this->validateItemReference([
+                'item_id' => $data['currency_item_id'] ?? null,
+                'item_key' => $data['currency_item_key'] ?? null,
+            ], $itemKeys, $prefix, $errors);
+        }
+    }
+
+    /** @param array<int, string> $shopKeys @param array<int, string> $errors */
+    private function validateShopReference(array $reference, array $shopKeys, string $prefix, array &$errors): ?string
+    {
+        $id = $reference['shop_id'] ?? null;
+        $key = $reference['shop_key'] ?? null;
+        if (($id === null) === ($key === null)
+            || ($id !== null && (! is_int($id) || ! Shop::query()->whereKey($id)->exists()))
+            || ($key !== null && (! is_string($key) || ! in_array($key, $shopKeys, true)))) {
+            $errors[] = "{$prefix}: podaj shop_id istniejącego sklepu albo shop_key sklepu utworzonego wcześniej w tym commicie.";
+
+            return null;
+        }
+
+        return $id !== null ? 'id:'.$id : 'key:'.$key;
+    }
+
+    /** @param array<int, string> $shopKeys @param array<int, string> $errors */
+    private function validateShopNodeReferences(array $operation, array $shopKeys, string $prefix, array &$errors): void
+    {
+        $stored = $operation['type'] === 'patch_dialog'
+            ? DialogNode::query()->where('source_dialog_id', $operation['dialog_id'] ?? null)->get()->keyBy('id')
+            : collect();
+        foreach ($operation['data']['nodes'] ?? [] as $node) {
+            if (! is_array($node)) {
+                continue;
+            }
+            $existing = $stored->get($node['id'] ?? null);
+            $type = $node['type'] ?? $existing?->type ?? 'special';
+            if ($type !== 'shop') {
+                if (isset($node['shop_key']) || isset($node['shop_id'])) {
+                    $errors[] = "{$prefix}: shop_id/shop_key wymaga węzła typu shop.";
+                }
+
+                continue;
+            }
+            if (! array_key_exists('shop_id', $node) && ! array_key_exists('shop_key', $node) && $existing?->shop_id !== null) {
+                $node['shop_id'] = (int) $existing->shop_id;
+            }
+            $this->validateShopReference($node, $shopKeys, $prefix, $errors);
         }
     }
 
@@ -2210,6 +2300,7 @@ class AiChangeSetService
                 'dialogs' => [],
                 'npcs' => [],
                 'base_items' => [],
+                'shops' => [],
                 'shop_items' => [],
                 'base_npc_loots' => [],
                 'map_transitions' => [],
@@ -2220,7 +2311,7 @@ class AiChangeSetService
             ],
             'updated' => ['quests' => [], 'dialogs' => [], 'npcs' => [], 'base_items' => [], 'map_transitions' => [], 'maps' => []],
             'deleted' => ['map_transitions' => []],
-            'references' => ['quests' => [], 'steps' => [], 'dialogs' => [], 'items' => [], 'maps' => [], 'base_npcs' => [], 'hotels' => [], 'map_transitions' => []],
+            'references' => ['quests' => [], 'steps' => [], 'dialogs' => [], 'items' => [], 'maps' => [], 'base_npcs' => [], 'hotels' => [], 'shops' => [], 'map_transitions' => []],
         ];
         $before = ['quests' => [], 'dialogs' => [], 'npcs' => [], 'base_items' => [], 'map_transitions' => [], 'maps' => []];
 
@@ -2499,6 +2590,21 @@ class AiChangeSetService
         }
 
         foreach ($operations as $operation) {
+            if ($operation['type'] !== 'create_shop') {
+                continue;
+            }
+            $data = $operation['data'];
+            $fields = Arr::only($data, ['name', 'buy_price_percent', 'sell_price_percent', 'max_buy_price', 'binds_items_permanently', 'currency_item_id']);
+            $fields['binds_items_permanently'] ??= false;
+            if (isset($data['currency_item_key'])) {
+                $fields['currency_item_id'] = $result['references']['items'][$data['currency_item_key']];
+            }
+            $shop = Shop::query()->create($fields);
+            $result['created']['shops'][] = $shop->id;
+            $result['references']['shops'][$operation['key']] = $shop->id;
+        }
+
+        foreach ($operations as $operation) {
             if ($operation['type'] !== 'create_hotel') {
                 continue;
             }
@@ -2609,6 +2715,10 @@ class AiChangeSetService
             $data = $this->resolvePlaceholders($operation['data'], $result['references']);
             $nodes = $data['nodes'] ?? [];
             foreach ($nodes as &$node) {
+                if (isset($node['shop_key'])) {
+                    $node['shop_id'] = $result['references']['shops'][$node['shop_key']];
+                    unset($node['shop_key']);
+                }
                 if (isset($node['hotel_key'])) {
                     $node['hotel_id'] = $result['references']['hotels'][$node['hotel_key']];
                     unset($node['hotel_key']);
@@ -2673,11 +2783,19 @@ class AiChangeSetService
             }
 
             if ($operation['type'] === 'attach_item_to_shop') {
+                $shopId = $operation['shop_id'] ?? $result['references']['shops'][$operation['shop_key']];
+                Shop::query()->lockForUpdate()->findOrFail($shopId);
+                $itemId = $this->resolveItemId($operation, $result['references']);
+                $position = $this->resolvedShopPosition($operation);
+                if (ShopItem::query()->where('shop_id', $shopId)
+                    ->where(fn ($query) => $query->where('position', $position)->orWhere('item_id', $itemId))->exists()) {
+                    throw ValidationException::withMessages(['operations' => 'Pozycja lub przedmiot w sklepie są już zajęte. Przygotuj nowy szkic.']);
+                }
                 $shopItem = new ShopItem;
                 $shopItem->forceFill([
-                    'shop_id' => $operation['shop_id'],
-                    'item_id' => $this->resolveItemId($operation, $result['references']),
-                    'position' => $this->resolvedShopPosition($operation),
+                    'shop_id' => $shopId,
+                    'item_id' => $itemId,
+                    'position' => $position,
                 ])->save();
                 $result['created']['shop_items'][] = $shopItem->id;
             }
@@ -3069,6 +3187,11 @@ class AiChangeSetService
             ];
         }
 
+        $shopSnapshots = [];
+        if (data_get($result, 'created.shops', []) !== []) {
+            $shopSnapshots['shops'] = Shop::query()->whereKey($result['created']['shops'])->orderBy('id')->get()->map->getAttributes()->all();
+        }
+
         $hotelSnapshots = [];
         $hotelIds = array_values(array_unique(array_merge(data_get($result, 'created.hotels', []), data_get($result, 'updated.hotel_room_hotels', []))));
         if ($hotelIds !== []) {
@@ -3086,6 +3209,7 @@ class AiChangeSetService
         return [
             ...$bundleSnapshots,
             ...$hotelSnapshots,
+            ...$shopSnapshots,
             'quests' => Quest::query()->whereIn('id', $questIds)->orderBy('id')->get()
                 ->mapWithKeys(fn (Quest $quest): array => [(string) $quest->id => $this->snapshotQuest($quest)])->all(),
             'dialogs' => Dialog::query()->whereIn('id', $dialogIds)->orderBy('id')->get()
@@ -3550,6 +3674,12 @@ class AiChangeSetService
             throw ValidationException::withMessages([
                 'change_set' => 'Nie można cofnąć commita: utworzony hotel został później użyty w innym dialogu.',
             ]);
+        }
+
+        $createdShopIds = data_get($result, 'created.shops', []);
+        if (DialogNode::query()->whereIn('shop_id', $createdShopIds)->whereNotIn('source_dialog_id', $touchedDialogIds)->exists()
+            || ShopItem::query()->whereIn('shop_id', $createdShopIds)->whereNotIn('id', data_get($result, 'created.shop_items', []))->exists()) {
+            throw ValidationException::withMessages(['change_set' => 'Nie można cofnąć commita: utworzony sklep został później użyty lub uzupełniony.']);
         }
 
         foreach (Quest::query()->whereIn('id', data_get($result, 'created.quests', []))->get() as $quest) {

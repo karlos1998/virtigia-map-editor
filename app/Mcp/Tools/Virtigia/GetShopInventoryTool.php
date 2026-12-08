@@ -10,7 +10,7 @@ use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
-#[Description('Read a shop inventory as a 10×8 grid with every occupied and free position. Call this before attaching an item to a shop.')]
+#[Description('Read shop pricing percentages, buyback limit, permanent-binding policy, custom currency and inventory as a 10×8 grid with every occupied and free position. Call this before attaching an item to a shop.')]
 #[IsReadOnly]
 class GetShopInventoryTool extends VirtigiaTool
 {
