@@ -44,6 +44,11 @@ class QuestDialogSimulator
     ) {
         foreach ($data->steps($questId) as $position => $step) {
             $this->stepPositions[$step['id']] = $position;
+            foreach ($step['auto_progress']['mobs'] ?? [] as $mob) {
+                foreach ($data->lootByBaseNpc[$mob['base_npc_id'] ?? 0] ?? [] as $item) {
+                    $this->questItemIds[$item['item_id']] = true;
+                }
+            }
         }
 
         foreach ($data->dialogIdsChangingQuest($questId) as $dialogId) {

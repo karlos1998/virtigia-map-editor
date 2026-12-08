@@ -354,6 +354,13 @@ const referencedItems = computed(() => Object.values(items.value));
 
                             <!-- Kill -->
                             <template v-else-if="section.type === 'kill'">
+                                <ul v-if="section.loot?.length" class="mb-3 list-disc pl-5">
+                                    <li v-for="loot in section.loot" :key="`${loot.base_npc_id}-${loot.item_id}`">
+                                        {{ loot.guaranteed ? "Po walce odbierz gwarantowany łup:" : "Możliwy łup (nie jest gwarantowany):" }}
+                                        {{ loot.quantity }}× {{ item(loot.item_id).name }}.
+                                        Zachowaj przedmiot do dalszej części zadania.
+                                    </li>
+                                </ul>
                                 <p v-if="section.step?.description" class="mt-1 text-sm italic text-surface-500">{{ section.step.description }}</p>
                                 <div class="mt-2 text-sm font-medium">Do pokonania:</div>
                                 <ul class="mt-2 flex flex-col gap-3 text-sm">

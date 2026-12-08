@@ -34,6 +34,7 @@ class QuestWalkthroughDataLoader
         'base_npc_mob_species',
         'mob_species',
         'base_items',
+        'base_npc_loots',
     ];
 
     public function load(string $connection): QuestWalkthroughWorldData
@@ -204,6 +205,7 @@ class QuestWalkthroughDataLoader
             dialogCounters: $this->names($db, 'dialog_counters'),
             seasonalEvents: Schema::connection($connection)->hasTable('seasonal_events') ? $this->names($db, 'seasonal_events') : [],
             internalMapIds: $internalMapIds,
+            lootByBaseNpc: $this->npcLoot($connection, $db),
         );
     }
 
@@ -282,6 +284,28 @@ class QuestWalkthroughDataLoader
         }
 
         return $sources;
+    }
+
+    /** @return array<int, array<int, array{item_id: int, guaranteed: bool}>> */
+    private function npcLoot(string $connection, ConnectionInterface $db): array
+    {
+        if (! Schema::connection($connection)->hasTable('base_npc_loots')) {
+            return [];
+        }
+
+        $guaranteedNpcs = $db->table('base_npcs')->where('guaranteed_loot', true)->pluck('id')->flip();
+        $rows = $db->table('base_npc_loots')->get(['base_npc_id', 'base_item_id', 'destroy_on_level_gap'])->groupBy('base_npc_id');
+        $loot = [];
+        foreach ($rows as $npcId => $items) {
+            foreach ($items as $item) {
+                $loot[(int) $npcId][] = [
+                    'item_id' => (int) $item->base_item_id,
+                    'guaranteed' => $guaranteedNpcs->has($npcId) && $items->count() === 1 && ! $item->destroy_on_level_gap,
+                ];
+            }
+        }
+
+        return $loot;
     }
 
     private function json(mixed $value): mixed

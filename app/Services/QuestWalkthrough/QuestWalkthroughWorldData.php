@@ -49,6 +49,7 @@ class QuestWalkthroughWorldData
      * @param  array<int, string>  $dialogCounters
      * @param  array<int, string>  $seasonalEvents
      * @param  array<int, true>  $internalMapIds  administration/test maps hidden from players
+     * @param  array<int, array<int, array{item_id: int, guaranteed: bool}>>  $lootByBaseNpc
      */
     public function __construct(
         public readonly array $quests,
@@ -69,6 +70,7 @@ class QuestWalkthroughWorldData
         public readonly array $dialogCounters = [],
         public readonly array $seasonalEvents = [],
         public readonly array $internalMapIds = [],
+        public readonly array $lootByBaseNpc = [],
     ) {
         $this->indexDialogs();
     }

@@ -13,7 +13,7 @@ use App\Enums\Profession;
 class QuestWalkthroughGenerator
 {
     /** Bump whenever the output shape or interpretation changes; forces regeneration. */
-    public const VERSION = 6;
+    public const VERSION = 7;
 
     /** Public readers can consume the additive profession metadata in the existing format. */
     private const FORMAT_VERSION = 3;
@@ -123,6 +123,11 @@ class QuestWalkthroughGenerator
 
             if ($current !== null && ($automatic = $this->automaticSection($current, $steps, $simulator->questId(), $state)) !== null) {
                 $sections[] = $automatic['section'];
+                foreach ($automatic['section']['loot'] ?? [] as $item) {
+                    if ($item['guaranteed']) {
+                        $state['items'][$item['item_id']] = ($state['items'][$item['item_id']] ?? 0) + $item['quantity'];
+                    }
+                }
                 $nextStepId = $automatic['next_step_id'];
 
                 if ($nextStepId === null || isset($visitedSteps[$nextStepId])) {
@@ -245,6 +250,7 @@ class QuestWalkthroughGenerator
                     'type' => 'kill',
                     'step_id' => $step['id'],
                     'targets' => array_map(fn (array $mob) => $this->killTarget($mob, $questId, $state), $progress['mobs']),
+                    'loot' => $this->questLoot($progress['mobs'], $questId),
                 ],
                 'next_step_id' => $this->nextStepId($step['id'], $steps),
             ];
@@ -262,6 +268,32 @@ class QuestWalkthroughGenerator
         }
 
         return null;
+    }
+
+    /** @return array<int, array{item_id: int, quantity: int, base_npc_id: int, guaranteed: bool}> */
+    private function questLoot(array $mobs, int $questId): array
+    {
+        $required = array_fill_keys($this->requiredItemIds($this->data->dialogIdsChangingQuest($questId)), true);
+        $loot = [];
+        foreach ($mobs as $mob) {
+            // Species objectives can be satisfied by different NPCs; none is a certain loot source.
+            $npcId = $mob['base_npc_id'] ?? null;
+            if ($npcId === null) {
+                continue;
+            }
+            foreach ($this->data->lootByBaseNpc[$npcId] ?? [] as $item) {
+                if (isset($required[$item['item_id']])) {
+                    $loot[] = [
+                        'item_id' => $item['item_id'],
+                        'quantity' => $item['guaranteed'] ? (int) $mob['quantity'] : 1,
+                        'base_npc_id' => (int) $npcId,
+                        'guaranteed' => $item['guaranteed'],
+                    ];
+                }
+            }
+        }
+
+        return $loot;
     }
 
     /**
@@ -756,6 +788,11 @@ class QuestWalkthroughGenerator
 
             if (isset($section['timeline'])) {
                 $collect($section['timeline']);
+            }
+            foreach ($section['loot'] ?? [] as $item) {
+                if ($item['guaranteed']) {
+                    $items[$item['item_id']] = ($items[$item['item_id']] ?? 0) + $item['quantity'];
+                }
             }
         }
 

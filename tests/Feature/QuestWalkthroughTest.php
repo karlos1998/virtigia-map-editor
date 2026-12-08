@@ -6,6 +6,7 @@ use App\Jobs\RefreshQuestWalkthroughsJob;
 use App\Models\DynamicModel;
 use App\Models\User;
 use App\Models\WorldTemplate;
+use App\Services\QuestWalkthrough\QuestWalkthroughDataLoader;
 use App\Services\QuestWalkthrough\QuestWalkthroughService;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -138,6 +139,26 @@ class QuestWalkthroughTest extends TestCase
     public function test_job_is_unique_per_world(): void
     {
         $this->assertSame('retro', (new RefreshQuestWalkthroughsJob('retro'))->uniqueId());
+    }
+
+    public function test_loot_is_loaded_from_the_source_table_and_invalidates_the_walkthrough_signature(): void
+    {
+        $loader = app(QuestWalkthroughDataLoader::class);
+        DB::table('base_npcs')->where('id', 3)->update(['guaranteed_loot' => true]);
+        $before = $loader->sourceSignature($this->connection);
+        DB::table('base_npc_loots')->insert(['base_npc_id' => 3, 'base_item_id' => 900, 'destroy_on_level_gap' => false]);
+
+        $this->assertNotSame($before, $loader->sourceSignature($this->connection));
+        $this->assertSame([['item_id' => 900, 'guaranteed' => true]], $loader->load($this->connection)->lootByBaseNpc[3]);
+
+        DB::table('base_npc_loots')->insert(['base_npc_id' => 3, 'base_item_id' => 901, 'destroy_on_level_gap' => false]);
+        $this->assertFalse($loader->load($this->connection)->lootByBaseNpc[3][0]['guaranteed']);
+        DB::table('base_npc_loots')->where('base_item_id', 901)->delete();
+        DB::table('base_npc_loots')->update(['destroy_on_level_gap' => true]);
+        $this->assertFalse($loader->load($this->connection)->lootByBaseNpc[3][0]['guaranteed']);
+        DB::table('base_npc_loots')->update(['destroy_on_level_gap' => false]);
+        DB::table('base_npcs')->where('id', 3)->update(['guaranteed_loot' => false]);
+        $this->assertFalse($loader->load($this->connection)->lootByBaseNpc[3][0]['guaranteed']);
     }
 
     public function test_dialog_debug_returns_the_saved_graph_without_editor_transforms(): void
@@ -365,6 +386,12 @@ class QuestWalkthroughTest extends TestCase
             $t->integer('lvl')->nullable();
             $t->string('src')->nullable();
             $t->string('rank')->nullable();
+            $t->boolean('guaranteed_loot')->default(false);
+        });
+        $timestamped('base_npc_loots', function (Blueprint $t): void {
+            $t->unsignedBigInteger('base_npc_id');
+            $t->unsignedBigInteger('base_item_id');
+            $t->boolean('destroy_on_level_gap')->default(true);
         });
         $timestamped('mob_species', fn (Blueprint $t) => $t->string('name'));
         $timestamped('base_items', function (Blueprint $t): void {

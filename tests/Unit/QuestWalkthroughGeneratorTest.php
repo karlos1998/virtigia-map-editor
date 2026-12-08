@@ -2,6 +2,7 @@
 
 namespace Tests\Unit;
 
+use App\Services\QuestWalkthrough\QuestDialogSimulator;
 use App\Services\QuestWalkthrough\QuestWalkthroughGenerator;
 use App\Services\QuestWalkthrough\QuestWalkthroughWorldData;
 use PHPUnit\Framework\TestCase;
@@ -209,7 +210,87 @@ class QuestWalkthroughGeneratorTest extends TestCase
         return [100 => 'Karczmarz'];
     }
 
-    private function generator(array $dialogNpcs, ?array $steps = null): QuestWalkthroughGenerator
+    public function test_a_consumed_quest_item_can_be_recovered_from_guaranteed_loot_before_returning_it(): void
+    {
+        $walkthrough = $this->lootQuest([2 => [['item_id' => 900, 'guaranteed' => true]]]);
+
+        $this->assertTrue($walkthrough['finished']);
+        $this->assertSame([], $walkthrough['warnings']);
+        $kill = array_values(array_filter($walkthrough['sections'], fn (array $section): bool => $section['type'] === 'kill'))[0];
+        $this->assertSame([['item_id' => 900, 'quantity' => 1, 'base_npc_id' => 2, 'guaranteed' => true]], $kill['loot']);
+        $this->assertSame([], $walkthrough['summary']['rewards']['items']);
+        $this->assertArrayHasKey(900, (array) $walkthrough['references']['items']);
+    }
+
+    public function test_loot_of_a_different_npc_does_not_unlock_the_next_step(): void
+    {
+        $walkthrough = $this->lootQuest([3 => [['item_id' => 900, 'guaranteed' => true]]]);
+
+        $this->assertFalse($walkthrough['finished']);
+        $this->assertStringContainsString('ID 30', implode(' ', $walkthrough['warnings']));
+    }
+
+    public function test_random_loot_is_described_without_treating_it_as_certain(): void
+    {
+        $walkthrough = $this->lootQuest([2 => [['item_id' => 900, 'guaranteed' => false]]]);
+
+        $this->assertFalse($walkthrough['finished']);
+        $kill = array_values(array_filter($walkthrough['sections'], fn (array $section): bool => $section['type'] === 'kill'))[0];
+        $this->assertFalse($kill['loot'][0]['guaranteed']);
+    }
+
+    private function lootQuest(array $loot): array
+    {
+        $offer = $this->special(100, 'Oto posążek.', ['setQuestStep' => ['value' => 10], 'addItems' => ['value' => [900], 'value2' => [1]]]);
+        $this->start(100, $offer, ['questBeforeStep' => ['value' => 'q-1']]);
+        $this->option($offer, 'Dziękuję.');
+        $return = $this->special(100, 'Oddaj posążek.', []);
+        $this->start(100, $return, ['questStep' => ['value' => 's-10']]);
+        $this->edge($this->option($return, 'Oddaję.', ['items' => ['value' => [900], 'value2' => [1], 'consume' => true]]), $this->special(100, 'Pokonaj maga.', ['setQuestStep' => ['value' => 20]]));
+        $again = $this->special(100, 'Masz posążek z walki?', []);
+        $this->start(100, $again, ['questStep' => ['value' => 's-30']]);
+        $this->edge($this->option($again, 'Odzyskałem go.', ['items' => ['value' => [900], 'value2' => [1], 'consume' => true]]), $this->special(100, 'Koniec.', ['setQuestStep' => ['value' => 40]]));
+
+        return $this->generator([100 => 'Zleceniodawca', 200 => 'Mag'], [
+            ['id' => 10, 'name' => 'Oddaj pierwszy posążek'],
+            ['id' => 20, 'name' => 'Pokonaj maga', 'auto_progress' => ['type' => 'mobs', 'mobs' => [['base_npc_id' => 2, 'mob_species_id' => null, 'quantity' => 1]]]],
+            ['id' => 30, 'name' => 'Oddaj odzyskany posążek'],
+            ['id' => 40, 'name' => 'Koniec', 'visible_in_quest_list' => false],
+        ], $loot)->generate(self::QUEST);
+    }
+
+    private function generator(array $dialogNpcs, ?array $steps = null, array $loot = []): QuestWalkthroughGenerator
+    {
+        return new QuestWalkthroughGenerator($this->worldData($dialogNpcs, $steps, $loot));
+    }
+
+    public function test_recovery_battle_requires_the_recovery_step_and_a_missing_quest_item(): void
+    {
+        $offer = $this->special(100, 'Posążek.', ['setQuestStep' => ['value' => 10], 'addItems' => ['value' => [900], 'value2' => [1]]]);
+        $this->start(100, $offer, ['questBeforeStep' => ['value' => 'q-1']]);
+        $root = $this->special(100, 'Czego chcesz?', []);
+        $this->start(100, $root, ['questStep' => ['value' => 's-20']]);
+        $recover = $this->option($root, 'Nie mam posążka.', ['questStep' => ['value' => 's-20']]);
+        $owned = $this->special(100, 'Masz już posążek.', []);
+        $this->option($owned, 'Koniec.');
+        $fight = $this->special(100, 'Znowu ty?', []);
+        $this->option($fight, 'Walcz!', ['questStep' => ['value' => 's-20']]);
+        $this->options[$fight][0]['additional_action'] = 'BATTLE';
+        $this->edge($recover, $owned, ['items' => ['value' => [900], 'value2' => [1]]]);
+        $this->edge($recover, $fight);
+        $simulator = new QuestDialogSimulator($this->worldData([100 => 'Mag']), self::QUEST);
+        $state = ['quest_started' => true, 'step' => 20, 'items' => []];
+        $goal = fn (array $position): bool => $position['kind'] === 'end' && $position['reason'] === 'battle';
+
+        $battle = $simulator->search(100, $state, $goal);
+        $this->assertNotNull($battle);
+        $this->assertSame($state, $battle['state']);
+        $this->assertNull($simulator->search(100, [...$state, 'items' => [900 => 1]], $goal));
+        $this->assertNull($simulator->search(100, [...$state, 'step' => 30], $goal));
+        $this->assertNotNull($simulator->search(100, $state, $goal));
+    }
+
+    private function worldData(array $dialogNpcs, ?array $steps = null, array $loot = []): QuestWalkthroughWorldData
     {
         $steps ??= [
             ['id' => 10, 'name' => 'Poczekaj', 'auto_progress' => ['type' => 'time', 'time_seconds' => 1200, 'mobs' => []]],
@@ -232,7 +313,7 @@ class QuestWalkthroughGeneratorTest extends TestCase
             $npcId++;
         }
 
-        return new QuestWalkthroughGenerator(new QuestWalkthroughWorldData(
+        return new QuestWalkthroughWorldData(
             quests: [self::QUEST => ['id' => self::QUEST, 'name' => 'Księga dla karczmarza']],
             stepsByQuest: [self::QUEST => array_map(fn (array $step) => [
                 'quest_id' => self::QUEST,
@@ -256,7 +337,8 @@ class QuestWalkthroughGeneratorTest extends TestCase
             maps: [7 => 'Karczma', 99 => 'Siedziba MG'],
             items: [900 => ['id' => 900, 'name' => 'Księga', 'src' => null], 901 => ['id' => 901, 'name' => 'Denar', 'src' => null]],
             internalMapIds: [99 => true],
-        ));
+            lootByBaseNpc: $loot,
+        );
     }
 
     private function labels(array $section): array

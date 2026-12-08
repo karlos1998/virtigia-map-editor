@@ -77,6 +77,7 @@ export interface WalkthroughKillSection {
         name: string;
         npcs: WalkthroughNpc[];
     }[];
+    loot?: { item_id: number; quantity: number; base_npc_id: number; guaranteed: boolean }[];
 }
 
 export type WalkthroughSection = (WalkthroughDialogSection | WalkthroughWaitSection | WalkthroughNextDaySection | WalkthroughKillSection) & {
