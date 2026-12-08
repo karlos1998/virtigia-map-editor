@@ -56,3 +56,12 @@ test('preserves complete healing and keeps incomplete input available for valida
     assert.deepEqual(form.attributes.healChanceAfterFight, [25, null]);
     assert.ok(state.visibleAdditionalAttributes.value.some(attribute => attribute.key === 'healChanceAfterFight'));
 });
+
+
+test('talismans expose all loot and experience bonuses already supported by blessings', () => {
+    const { state } = setupEditor();
+    const keys = state.visibleAdditionalAttributes.value.map(attribute => attribute.key);
+    for (const key of ['legendaryLootChanceBonusPercent', 'heroicLootChanceBonusPercent', 'minimumLootChancePercent', 'battleExperienceBonusPercent', 'questExperienceBonusPercent']) {
+        assert.ok(keys.includes(key), key);
+    }
+});
