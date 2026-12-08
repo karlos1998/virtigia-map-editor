@@ -13,7 +13,7 @@ use App\Enums\Profession;
 class QuestWalkthroughGenerator
 {
     /** Bump whenever the output shape or interpretation changes; forces regeneration. */
-    public const VERSION = 8;
+    public const VERSION = 9;
 
     /** Public readers can consume the additive profession metadata in the existing format. */
     private const FORMAT_VERSION = 4;
@@ -168,7 +168,6 @@ class QuestWalkthroughGenerator
                 if ($entry['type'] === 'reward_items') {
                     $alternatives = array_values($events[$rewardIndex++] ?? []);
                     if (count($alternatives) > 1) {
-                        $entry['items'] = [];
                         $entry['alternatives'] = $alternatives;
                     }
                 }

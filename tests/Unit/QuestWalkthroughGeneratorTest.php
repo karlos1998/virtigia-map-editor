@@ -94,7 +94,7 @@ class QuestWalkthroughGeneratorTest extends TestCase
         ], $walkthrough['summary']['rewards']['items']);
         $this->assertArrayHasKey(903, (array) $walkthrough['references']['items']);
         $events = array_values(array_filter($walkthrough['sections'][1]['timeline'], fn (array $entry): bool => $entry['type'] === 'reward_items'));
-        $this->assertSame([], $events[0]['items']);
+        $this->assertSame([['item_id' => 902, 'quantity' => 1]], $events[0]['items']);
         $this->assertSame([
             ['items' => [['item_id' => 902, 'quantity' => 1]], 'professions' => ['Wojownik', 'Tancerz Ostrzy', 'Łowca']],
             ['items' => [['item_id' => 903, 'quantity' => 1]], 'professions' => ['Paladyn', 'Mag', 'Tropiciel']],
