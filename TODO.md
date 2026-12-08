@@ -56,3 +56,79 @@ pochodzi z łupu, a nie z dialogowej nagrody przed zwycięstwem.
   przegrana, ponowienie walki, ponowiony pakiet, członkowie grupy z różnym
   etapem, próba kradzieży łupu, sprzedaż/depozyt oraz reset obejmujący tylko
   właściwy quest/run. Żadnej z tych ogólnych mechanik teraz nie implementować.
+
+## Audyt blokad postępu questów — worker i lista problemów administratora
+
+Zaplanować osobną analizę bezpieczeństwa postępu, uruchamianą przy generowaniu
+solucji lub przez powiązany worker. Znalezienie jednej poprawnej ścieżki do końca
+nie dowodzi, że gracz może kontynuować po przegranej, utracie przedmiotu albo
+opuszczeniu lokacji. To kierunek do opracowania; na razie bez implementacji.
+
+### Przypadek referencyjny: Retro, quest 11
+
+„Odzyskaj zrabowany ładunek z karawany Alvara Vonikura”: Mroczny strażnik
+(dialog 249, NPC 140, Opactwo piwnica 292, 24,24) zużywa sztylet 22057 przy
+pierwszym przejściu za niego. Szef mrocznych typów (dialog 250, NPC 141, 29,22)
+może zabić gracza przez SELF_KILL za odpowiedź „[ Przywal mu w nos. ]”, bez
+zmiany kroku 43. Gracz odradza się bez sztyletu, a strażnik blokuje jedyne
+dojście do szefa. Sama solucja poprawnej odpowiedzi nie ujawniała tej blokady.
+Wdrożona poprawka dodaje powrót za strażnika na krokach 43 i 44, na (25,24),
+bez ponownego sztyletu (change set 13cc6115-9bec-436a-942a-20cf2a76b3c5).
+Zachować ten przypadek jako przyszły test regresji audytora.
+
+### Zakres analizy do zaprojektowania
+
+- **Dojście do celu.** Pathfinder po siatce kolizji z uwzględnieniem blokujących
+  NPC i skierowanych przejść między mapami. Połączyć go z grafem dialogów:
+  teleportami, przejściem obok NPC, warunkami etapu/przedmiotów/poziomu oraz
+  zużywaniem przedmiotów. Sama obecność NPC na mapie ani odległość w kratkach
+  nie potwierdza dostępności. Sprawdzać drogę od wejść, punktów powrotu i
+  odrodzenia do NPC, skrzyni czy miejsca walki. Odróżnić stałą blokadę NPC od
+  potwora możliwego do pokonania; uwzględnić kierunek przejścia i wymagany klucz.
+- **Stan gracza i zdarzenia.** Analizować krok questa, istotne przedmioty i ich
+  ilości, flagi/liczniki oraz pozycję. Rozpatrywać poprawną ścieżkę, błędne
+  odpowiedzi, SELF_KILL, przegraną w walce, śmierć poza dialogiem, przerwanie
+  rozmowy i dobrowolne opuszczenie lokacji, również teleportem z przedmiotu.
+  Dla osiągalnego stanu po takim zdarzeniu szukać drogi wznowienia zadania.
+  Nie zakładać, że śmierć automatycznie cofa krok lub zwraca zużyty przedmiot.
+- **Jednorazowy dostęp.** NPC teleportujący na specjalną mapę zabiera przedmiot,
+  którego nie można zdobyć ponownie. Sprawdzić możliwość powrotu po śmierci,
+  wyjściu, zwoju lub utracie instancji, także przed zakończeniem walk/rozmów.
+  Uwzględnić stan instancji i zasady odrodzenia na podstawie rzeczywistego
+  kontraktu silnika; brak tych danych ma oznaczać niepewność, nie dowód blokady.
+- **Utrata przedmiotu potrzebnego później.** Jednorazowa nagroda z dialogu lub
+  walki, wymagana na dalszym kroku, może być przedmiotem innym niż questowy.
+  Zbadać zniszczenie, sprzedaż, handel, depozyt, odrzucenie łupu i pełną torbę
+  według faktycznych ograniczeń danego przedmiotu. Sprawdzić ponowne źródła:
+  dostępność dialogu na bieżącym kroku, ponowną walkę, sklep i możliwość odbioru.
+  Odróżnić trwałą utratę od odłożenia w dostępnym depozycie. Nie zakładać, że
+  przedmiot posiadany na poprawnej ścieżce pozostanie w EQ aż do oddania.
+- **Granice i koszt.** Zacząć od ograniczonej analizy lokalnych zależności oraz
+  kontrolowanych scenariuszy awarii, potem rozbudować wyszukiwanie stanów.
+  Zbiorczo ładować dane świata, cache'ować trasy i unieważniać wyniki po zmianie
+  map, kolizji, rozmieszczeń NPC, przejść, dialogów, questów lub źródeł itemów.
+  Limit czasu/liczby stanów i nieobsłużona mechanika muszą dawać wynik
+  „nie zbadano” albo „wymaga sprawdzenia”, nigdy fałszywe „bez problemów”.
+
+### Wyniki dla administratora
+
+- Osobna lista „Problemy z questami” w edytorze, niezależna od publicznej wiki
+  i statusu kompletności solucji. Quest może mieć poprawną solucję i jednocześnie
+  ostrzeżenie o blokadzie po śmierci. W widoku questa link do jego problemów.
+- Dla zgłoszenia: świat, quest/krok, NPC/dialog/węzeł/opcja, mapa i współrzędne,
+  wymagany lub utracony item, scenariusz prowadzący do blokady oraz powód braku
+  powrotu. Pokazać odtwarzalne kroki i drogę na mapie, jeśli uda się ją ustalić.
+- Rozdzielić potwierdzoną blokadę w obsługiwanym modelu, podejrzenie i brak
+  danych. Zapisywać założenia, zakres analizy, czas i wersję danych/audytora.
+  Nie sugerować, że sama statyczna analiza zastępuje test w grze.
+- Statusy do rozważenia: nowe, potwierdzone, naprawione, świadomy wyjątek,
+  fałszywy alarm. Po zmianach ponawiać analizę; deduplikować problem po
+  przyczynie i zachować historię. Automatyczna diagnoza nie wdraża poprawek.
+
+### Przyszłe testy
+
+Quest 11 przed i po poprawce; przegrana w walce przy zachowanym kroku; zużyty
+bilet do mapy specjalnej i wyjście zwojem; utrata jednorazowego niequestowego
+itemu; działające ponowne wydanie itemu lub ponowna walka; przedmiot odłożony
+w depozycie; alternatywna droga wejścia; NPC blokujący jedyny korytarz; przejście
+jednokierunkowe; brak danych o odrodzeniu/instancji i przekroczenie limitu analizy.
