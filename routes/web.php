@@ -79,6 +79,8 @@ Route::middleware(['auth'])->group(function () {
                 ->group(function () {
 
                     Route::get('/dashboard', DashboardController::class)->name('dashboard');
+                    Route::post('dialog-integrity/refresh', [\App\Http\Controllers\DialogIntegrityController::class, 'refresh'])->name('dialog-integrity.refresh');
+                    Route::post('dialogs/{dialog}/integrity', [\App\Http\Controllers\DialogIntegrityController::class, 'dialog'])->name('dialogs.integrity.refresh');
                     Route::get('ai-change-sets', [AiChangeSetController::class, 'index'])->name('ai-change-sets.index');
                     Route::get('ai-change-sets/{aiChangeSet}', [AiChangeSetController::class, 'show'])->name('ai-change-sets.show');
                     Route::get('mcp-analytics', \App\Http\Controllers\McpAnalyticsController::class)->name('mcp-analytics.index');

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 
 import AppLayout from "@/layout/AppLayout.vue";
+import IntegrityRefreshButton from '@/Components/IntegrityRefreshButton.vue';
 import DialogsListTable from "@/Pages/Dialog/Partials/DialogsListTable.vue";
 import CreateDialogNodeModal from "../../Components/CreateDialogNodeModal.vue";
 import {ref} from "vue";
@@ -14,6 +15,7 @@ const isCreateDialogNodeModalVisible = ref(false);
         <div class="card">
             <CreateDialogNodeModal v-model:visible="isCreateDialogNodeModalVisible" />
             <Button label="Utwórz nowy" @click="isCreateDialogNodeModalVisible = true" />
+            <IntegrityRefreshButton class="mt-3" />
         </div>
 
         <div class="card">

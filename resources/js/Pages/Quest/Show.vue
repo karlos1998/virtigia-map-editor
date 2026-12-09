@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import AppLayout from "@/layout/AppLayout.vue";
+import DialogIntegrityPanel from '@/Components/DialogIntegrityPanel.vue';
+import type { DialogIntegrity } from '@/Resources/DialogIntegrity.resource';
 import { ref, computed, onMounted, watch } from "vue";
 import { route } from "ziggy-js";
 import { useToast, useConfirm } from "primevue";
@@ -14,6 +16,7 @@ import {
 
 const props = defineProps<{
     quest: QuestWithStepsResource;
+    integrity: DialogIntegrity;
     seasonalEvents: { id: number; name: string; is_currently_active: boolean }[];
 }>();
 
@@ -175,6 +178,7 @@ watch(questStepSortDirection, (sortDirection) => {
 <template>
     <AppLayout>
         <ConfirmDialog />
+        <div class="card"><DialogIntegrityPanel :integrity="props.integrity" /></div>
 
         <CreateQuestStepModal
             v-model:visible="isCreateQuestStepModalVisible"

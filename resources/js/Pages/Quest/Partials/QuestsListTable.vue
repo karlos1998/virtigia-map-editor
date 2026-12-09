@@ -2,13 +2,16 @@
 import AdvanceTable from "@advance-table/Components/AdvanceTable.vue";
 import AdvanceColumn from "@advance-table/Components/AdvanceColumn.vue";
 
-import { Link } from '@inertiajs/vue3';
+import { Link, usePage } from '@inertiajs/vue3';
+import { computed } from 'vue';
 import { route } from "ziggy-js";
 import { QuestResource } from "@/Resources/Quest.resource";
 
 type Data = {
     data: QuestResource
 }
+const page = usePage();
+const integritySummary = computed(() => page.props.integritySummary as Record<number, {count: number; complete: boolean}>);
 </script>
 
 <template>
@@ -32,6 +35,12 @@ type Data = {
         </template>
 
         <AdvanceColumn field="id" header="ID" style="width: 5%" />
+        <AdvanceColumn field="integrity" header="Analiza wymian">
+            <template #body="{ data }: Data">
+                <Tag v-if="integritySummary[data.id]" :severity="integritySummary[data.id].count ? 'warn' : 'secondary'" :value="`${integritySummary[data.id].count} ostrzeżeń${integritySummary[data.id].complete ? '' : ' · niepełna'}`" />
+                <span v-else>Nieprzeanalizowany</span>
+            </template>
+        </AdvanceColumn>
 
         <AdvanceColumn field="name" header="Nazwa">
             <template #body="{ data }: Data">

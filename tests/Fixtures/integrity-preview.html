@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="pl">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Podgląd raportu wymian — fixture</title></head>
+<body>
+<div id="app"></div>
+<script type="module">
+import { createApp, h, ref } from 'vue';
+import PrimeVue from 'primevue/config';
+import Aura from '@primevue/themes/aura';
+import Panel from '/resources/js/Components/DialogIntegrityPanel.vue';
+import '/resources/js/assets/styles.scss';
+import '/resources/js/assets/tailwind.css';
+window.Ziggy = {url: location.origin, port: 5174, defaults: {}, routes: {'dialogs.integrity.refresh': {uri: 'fixture-no-server/{dialog}', methods: ['POST']}}};
+const report = {
+    available: true,
+    scope: 'Wymiany: zużycie zasobów przed następnym kliknięciem, bez zapisania postępu lub otrzymania świadczenia. To analiza ryzyka, nie dowód blokady.',
+    item_names: {24164:'Żądło wywerny',23704:'Skóra grzechotnika',21726:'Kryształ Alvara'},
+    reports: [{dialog_id:252,name:'Alchemik Nitrus',version:1,complete:true,checked_at:'2026-12-09 16:00:00',issues:[{
+        fingerprint:'nitrus',title:'Zużycie zasobów przed zapisaniem wyniku wymiany',message:'Zasoby znikają, ale przed następnym kliknięciem nie zapisano kroku/licznika ani nie przekazano nagrody lub usługi. Przerwanie rozmowy może wymusić ponowną opłatę.',
+        suggestion:'Sprawdź i pobierz całość przy jednym przekazaniu nagrody albo zapisz etap oddania składników oraz osobne wejście do dalszej rozmowy bez ponownej opłaty. Sam przycisk „Zakończ” nie usuwa ryzyka.',
+        node_id:2024,option_id:3401,edge_id:2312,target_node_id:2068,
+        option_label:'Chyba wykonałem zadanie! Miałem ci przynieść żądła wywern oraz skórę grzechotnika.',
+        target_text:'Taki zapas żądeł starczy mi na cały rok. Teraz daj mi kryształ.',
+        consumed:[{kind:'items',item_id:24164,quantity:5},{kind:'items',item_id:23704,quantity:1}],
+        later_requirements:[{kind:'items',item_id:21726,quantity:1}],
+        checked_before_payment:[{kind:'items',item_id:21726,quantity:1},{kind:'items',item_id:24164,quantity:5},{kind:'items',item_id:23704,quantity:1}],path_edge_ids:[2272,2312]
+    }]}]
+};
+createApp({setup(){const focused=ref(null);return()=>h('main',{class:'card',style:'max-width:1100px;margin:32px auto'},[h('p',{class:'mb-4'},'Izolowany podgląd komponentu — bez połączenia z bazą świata.'),h(Panel,{integrity:report,dialogId:252,onFocusNode:id=>focused.value=id}),h('p',{role:'status'},focused.value ? `Wybrano węzeł #${focused.value}` : '')]);}}).use(PrimeVue,{theme:{preset:Aura,options:{darkModeSelector:'.app-dark'}}}).mount('#app');
+</script>
+</body>
+</html>

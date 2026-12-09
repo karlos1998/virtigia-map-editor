@@ -22,6 +22,11 @@ final class QuestService extends BaseService
             $this->questModel,
             new TableService(
                 columns: [
+                    'integrity' => new TableDropdownColumn(placeholder: 'Analiza wymian', options: [
+                        new TableDropdownOption('Z ostrzeżeniami', fn ($query) => app(DialogIntegrityService::class)->filter($query, true, 'issues')),
+                        new TableDropdownOption('Nieprzeanalizowane', fn ($query) => app(DialogIntegrityService::class)->filter($query, true, 'pending')),
+                        new TableDropdownOption('Analiza niepełna', fn ($query) => app(DialogIntegrityService::class)->filter($query, true, 'incomplete')),
+                    ]),
                     'is_daily' => new TableDropdownColumn(
                         placeholder: 'Dzienny',
                         options: [

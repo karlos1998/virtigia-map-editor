@@ -15,6 +15,8 @@ import MinigameNode from '@/Pages/Dialog/MinigameNode.vue';
 import DialogEdge from '@/Pages/Dialog/DialogEdge.vue';
 import DialogActivityLogsTable from '@/Pages/Dialog/Partials/DialogActivityLogsTable.vue';
 import DialogDebugPanel from '@/Pages/Dialog/Partials/DialogDebugPanel.vue';
+import DialogIntegrityPanel from '@/Components/DialogIntegrityPanel.vue';
+import type { DialogIntegrity } from '@/Resources/DialogIntegrity.resource';
 import DialogQuestAvailabilityPanel from '@/Pages/Dialog/Partials/DialogQuestAvailabilityPanel.vue';
 import type { DialogQuestAvailability } from '@/Resources/DialogQuestAvailability.resource';
 import { DialogResource } from '@/Resources/Dialog.resource';
@@ -41,6 +43,7 @@ type DialogNodeLayoutPositions = Record<string, {
 
 const props = defineProps<{
     dialog: DialogResource,
+    integrity: DialogIntegrity,
     nodes: any[], //todo
     edges: any[],
     npcs: NpcWithLocationsResource[],
@@ -121,6 +124,12 @@ const {
     setNodes,
     fitView,
 } = useVueFlow();
+
+const focusIntegrityNode = async (id: number): Promise<void> => {
+    activeTab.value = 'tree';
+    await nextTick();
+    await fitView({ nodes: [String(id)], padding: 0.5, maxZoom: 1 });
+};
 
 const applyLayoutPositions = (positions: DialogNodeLayoutPositions): void => {
     setNodes(nodes.value.map((node) => {
@@ -957,6 +966,7 @@ const items = ref([
                     <i class="pi pi-code mr-2" aria-hidden="true" />
                     Debug
                 </Tab>
+                <Tab value="integrity">Analiza wymian</Tab>
             </TabList>
 
             <TabPanels>
@@ -1183,6 +1193,9 @@ const items = ref([
 
                 <TabPanel value="debug" class="dialog-scroll-panel">
                     <DialogDebugPanel v-if="activeTab === 'debug'" :key="props.dialog.id" :dialog-id="props.dialog.id" />
+                </TabPanel>
+                <TabPanel value="integrity" class="dialog-scroll-panel">
+                    <DialogIntegrityPanel :integrity="props.integrity" :dialog-id="props.dialog.id" @focus-node="focusIntegrityNode" />
                 </TabPanel>
             </TabPanels>
         </Tabs>

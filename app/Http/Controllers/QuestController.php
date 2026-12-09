@@ -21,10 +21,11 @@ class QuestController extends Controller
     /**
      * Display a listing of the quests.
      */
-    public function index()
+    public function index(\App\Services\DialogIntegrityService $integrity)
     {
         return Inertia::render('Quest/Index', [
             'quests' => $this->questService->findAll(),
+            'integritySummary' => $integrity->summary((new Quest)->getConnection(), true),
         ]);
     }
 
@@ -45,12 +46,13 @@ class QuestController extends Controller
     /**
      * Display the specified quest.
      */
-    public function show(Quest $quest, SeasonalEventService $seasonalEventService)
+    public function show(Quest $quest, SeasonalEventService $seasonalEventService, \App\Services\DialogIntegrityService $integrity)
     {
         $quest->load(['seasonalEvents', 'steps', 'steps.autoProgress.mobs.baseNpc', 'steps.autoProgress.mobs.mobSpecies', 'steps.guideView']);
 
         return Inertia::render('Quest/Show', [
             'quest' => QuestResource::make($quest),
+            'integrity' => fn (): array => $integrity->inspect($quest->getConnection(), questId: $quest->id),
             'seasonalEvents' => $seasonalEventService->getAllForList(),
         ]);
     }

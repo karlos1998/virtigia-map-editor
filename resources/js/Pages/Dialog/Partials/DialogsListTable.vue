@@ -3,10 +3,10 @@
 import AdvanceTable from "@advance-table/Components/AdvanceTable.vue";
 import AdvanceColumn from "@advance-table/Components/AdvanceColumn.vue";
 
-import { Link } from '@inertiajs/vue3';
+import { Link, usePage } from '@inertiajs/vue3';
 import {route} from "ziggy-js";
 import {DialogResource, DialogWithNpcsResource} from "@/Resources/Dialog.resource";
-import {ref} from "vue";
+import {ref, computed} from "vue";
 import NpcExpansionColumnTemplate from "@/Components/TableColumnTemplates/NpcExpansionColumnTemplate.vue";
 
 
@@ -15,6 +15,8 @@ type Data = {
 }
 
 const expandedRows = ref();
+const page = usePage();
+const integritySummary = computed(() => page.props.integritySummary as Record<number, {count: number; complete: boolean}>);
 
 const formatDate = (value: string | null): string => {
     if (! value) {
@@ -48,6 +50,12 @@ const formatDate = (value: string | null): string => {
         </template>
 
         <AdvanceColumn field="id" header="ID" style="width: 5%" sortable />
+        <AdvanceColumn field="integrity" header="Analiza wymian">
+            <template #body="{ data }: Data">
+                <Tag v-if="integritySummary[data.id]" :severity="integritySummary[data.id].count ? 'warn' : 'secondary'" :value="`${integritySummary[data.id].count} ostrzeżeń${integritySummary[data.id].complete ? '' : ' · niepełna'}`" />
+                <span v-else>Nieprzeanalizowany</span>
+            </template>
+        </AdvanceColumn>
 
         <Column expander style="width: 5rem" />
 

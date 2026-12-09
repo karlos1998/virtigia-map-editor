@@ -1,0 +1,230 @@
+{
+  "id": 252,
+  "nodes": [
+    {
+      "id": 2023,
+      "type": "start",
+      "content": null,
+      "action_data": null,
+      "additional_actions": null,
+      "shop_id": null,
+      "hotel_id": null,
+      "options": []
+    },
+    {
+      "id": 2024,
+      "type": "special",
+      "content": "Bul, bul! Ciecz się w kociołku warzy, kropla po kropli ścieka. Co dzisiaj z kipieli zostanie, co na dnie mnie czeka? A tyś człecze, po co przybył do mojej pracowni?",
+      "action_data": null,
+      "additional_actions": [],
+      "shop_id": null,
+      "hotel_id": null,
+      "options": [
+        {
+          "id": 3356,
+          "label": "Chciałbym kupić twoje dekoty i narzędzia.",
+          "rules": [],
+          "additional_action": null,
+          "additional_actions": null,
+          "cooldown": null,
+          "order": 0
+        },
+        {
+          "id": 3398,
+          "label": "W oknach widziałem dziwne rozbłyski świateł, chciałem zobaczyć, co tutaj się dzieje.",
+          "rules": [],
+          "additional_action": null,
+          "additional_actions": null,
+          "cooldown": null,
+          "order": 1
+        },
+        {
+          "id": 3399,
+          "label": "Pobierałeś nauki w akademii?",
+          "rules": [],
+          "additional_action": null,
+          "additional_actions": null,
+          "cooldown": null,
+          "order": 2
+        },
+        {
+          "id": 3400,
+          "label": "Dowiedziałem się, że możesz rozbić magiczny kryształ w drobny mak.",
+          "rules": {
+            "questStep": {
+              "value": [
+                "s-48"
+              ],
+              "consume": false,
+              "value2": null
+            }
+          },
+          "additional_action": null,
+          "additional_actions": null,
+          "cooldown": null,
+          "order": 3
+        },
+        {
+          "id": 3401,
+          "label": "Chyba wykonałem zadanie! Miałem ci przynieść żądła wywern oraz skórę grzechotnika.",
+          "rules": {
+            "questStep": {
+              "value": [
+                "s-52"
+              ],
+              "consume": false,
+              "value2": null
+            },
+            "items": {
+              "value": [
+                21726
+              ],
+              "consume": false,
+              "value2": [
+                1
+              ]
+            }
+          },
+          "additional_action": null,
+          "additional_actions": null,
+          "cooldown": null,
+          "order": 4
+        },
+        {
+          "id": 3402,
+          "label": "Tylko nie przypal tego!",
+          "rules": [],
+          "additional_action": null,
+          "additional_actions": null,
+          "cooldown": null,
+          "order": 5
+        }
+      ]
+    },
+    {
+      "id": 2067,
+      "type": "special",
+      "content": "Czegoś wciąż ci brakuje. Powtarzam. Pięć żądeł wywerny i jedna skóra grzechotnika.",
+      "action_data": null,
+      "additional_actions": [],
+      "shop_id": null,
+      "hotel_id": null,
+      "options": [
+        {
+          "id": 3417,
+          "label": "Zakończ.",
+          "rules": null,
+          "additional_action": null,
+          "additional_actions": null,
+          "cooldown": null,
+          "order": 0
+        }
+      ]
+    },
+    {
+      "id": 2068,
+      "type": "special",
+      "content": "Taki zapas żądeł starczy mi na cały rok. Teraz daj mi kryształ.",
+      "action_data": null,
+      "additional_actions": [],
+      "shop_id": null,
+      "hotel_id": null,
+      "options": [
+        {
+          "id": 3418,
+          "label": "Tak, proszę.",
+          "rules": {
+            "items": {
+              "value": [
+                21726
+              ],
+              "consume": true,
+              "value2": [
+                1
+              ]
+            }
+          },
+          "additional_action": null,
+          "additional_actions": null,
+          "cooldown": null,
+          "order": 0
+        }
+      ]
+    },
+    {
+      "id": 2070,
+      "type": "special",
+      "content": "Proszę, to twój proszek. Zapakowałem go, żebyś nie rozsypał.",
+      "action_data": null,
+      "additional_actions": {
+        "addItems": {
+          "value": [
+            22081
+          ]
+        },
+        "setQuestStep": {
+          "value": 53
+        }
+      },
+      "shop_id": null,
+      "hotel_id": null,
+      "options": [
+        {
+          "id": 3421,
+          "label": "Zakończ.",
+          "rules": null,
+          "additional_action": null,
+          "additional_actions": null,
+          "cooldown": null,
+          "order": 0
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": 2272,
+      "source_node_id": 2023,
+      "source_option_id": null,
+      "source_handle": null,
+      "target_node_id": 2024,
+      "rules": null
+    },
+    {
+      "id": 2312,
+      "source_node_id": null,
+      "source_option_id": 3401,
+      "source_handle": null,
+      "target_node_id": 2068,
+      "rules": {
+        "items": {
+          "value": [
+            24164,
+            23704
+          ],
+          "consume": true,
+          "value2": [
+            5,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": 2313,
+      "source_node_id": null,
+      "source_option_id": 3401,
+      "source_handle": null,
+      "target_node_id": 2067,
+      "rules": []
+    },
+    {
+      "id": 2315,
+      "source_node_id": null,
+      "source_option_id": 3418,
+      "source_handle": null,
+      "target_node_id": 2070,
+      "rules": null
+    }
+  ]
+}

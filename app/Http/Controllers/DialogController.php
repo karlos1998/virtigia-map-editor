@@ -47,10 +47,11 @@ class DialogController extends Controller
         private readonly DialogLayoutService $dialogLayoutService,
     ) {}
 
-    public function index()
+    public function index(\App\Services\DialogIntegrityService $integrity)
     {
         return Inertia::render('Dialog/Index', [
             'dialogs' => $this->dialogService->getAll(),
+            'integritySummary' => $integrity->summary((new Dialog)->getConnection()),
         ]);
     }
 
@@ -91,7 +92,7 @@ class DialogController extends Controller
         ]);
     }
 
-    public function show(Dialog $dialog, DialogQuestAvailabilityService $questAvailability): \Inertia\Response
+    public function show(Dialog $dialog, DialogQuestAvailabilityService $questAvailability, \App\Services\DialogIntegrityService $integrity): \Inertia\Response
     {
         // Eager load all relationships to improve performance
         $dialog->load([
@@ -146,6 +147,7 @@ class DialogController extends Controller
 
         return Inertia::render('Dialog/Show', [
             'dialog' => $dialog->only(['id', 'name']),
+            'integrity' => fn (): array => $integrity->inspect($dialog->getConnection(), dialogId: $dialog->id),
             'nodes' => DialogNodeResource::collection($dialog->nodes),
             'edges' => DialogEdgeResource::collection($dialog->edges),
             'npcs' => NpcResource::collection($dialog->npcs),

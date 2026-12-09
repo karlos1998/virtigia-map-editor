@@ -47,4 +47,5 @@ foreach (app(WorldTemplateConnectionResolver::class)->visibleSlugs() as $world) 
     Schedule::job(new RefreshQuestStepGuideViewBatchJob($world))->hourly();
     Schedule::job(new RefreshQuestWalkthroughsJob($world))->hourly();
     Schedule::job(new RefreshDialogQuestAvailabilityJob($world))->hourly();
+    Schedule::job(new \App\Jobs\RefreshDialogIntegrityJob($world))->everyTenMinutes();
 }

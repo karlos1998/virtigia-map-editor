@@ -11,6 +11,8 @@ use App\Models\DialogNodeOption;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
 use Karlos3098\LaravelPrimevueTableService\Services\BaseService;
+use Karlos3098\LaravelPrimevueTableService\Services\Columns\TableDropdownColumn;
+use Karlos3098\LaravelPrimevueTableService\Services\Columns\TableDropdownOptions\TableDropdownOption;
 use Karlos3098\LaravelPrimevueTableService\Services\Columns\TableTextColumn;
 use Karlos3098\LaravelPrimevueTableService\Services\TableService;
 
@@ -27,6 +29,11 @@ class DialogService extends BaseService
             $this->dialogModel->query()->withCount('npcs'),
             new TableService(
                 columns: [
+                    'integrity' => new TableDropdownColumn(placeholder: 'Analiza wymian', options: [
+                        new TableDropdownOption('Z ostrzeżeniami', fn ($query) => app(DialogIntegrityService::class)->filter($query, false, 'issues')),
+                        new TableDropdownOption('Nieprzeanalizowane', fn ($query) => app(DialogIntegrityService::class)->filter($query, false, 'pending')),
+                        new TableDropdownOption('Analiza niepełna', fn ($query) => app(DialogIntegrityService::class)->filter($query, false, 'incomplete')),
+                    ]),
                     'id' => new TableTextColumn(sortable: true),
                     'name' => new TableTextColumn(sortable: true),
                 ],
