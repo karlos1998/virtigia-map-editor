@@ -182,6 +182,7 @@ class AiChangeSetService
         try {
             [$result, $beforeSnapshot, $afterSnapshot] = DB::connection($this->connectionName())->transaction(
                 function () use ($operations, $changeSet, $user, &$uploadedOutfits, &$uploadedMapCopyAssets): array {
+                    app(\App\Services\QuestSafety\RepairApplyGuard::class)->assertApplicable($changeSet, DB::connection($this->connectionName()));
                     app(\App\Services\QuestSafety\WorldAuditInvalidator::class)->invalidate(DB::connection($this->connectionName()));
 
                     return $this->executeOperations($operations, $changeSet, $user, $uploadedOutfits, $uploadedMapCopyAssets);
@@ -212,6 +213,8 @@ class AiChangeSetService
             'applied_at' => now(),
             'revision' => $changeSet->revision + 1,
         ]);
+
+        app(\App\Services\QuestSafety\RepairApplyGuard::class)->completed($changeSet);
 
         return $changeSet->fresh();
     }
@@ -378,6 +381,8 @@ class AiChangeSetService
             'reverted_at' => now(),
             'revision' => $changeSet->revision + 1,
         ]);
+
+        app(\App\Services\QuestSafety\RepairApplyGuard::class)->reverted($changeSet);
 
         return $changeSet->fresh();
     }

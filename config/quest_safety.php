@@ -9,4 +9,6 @@ return [
     'max_external_teleports' => 16,
     'snapshot_ttl_seconds' => 7200,
     'default_respawns' => [],
+    'repair_max_quests' => 4,
+    'repair_seconds_per_quest' => 8,
 ];

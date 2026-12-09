@@ -75,6 +75,19 @@ wersję danych, założenia, ograniczenia i historię ocen administratora. MCP
 `get_quest_safety_report` udostępnia te same zapisane wyniki bez zmian w grze.
 Niepełny skan nie zamyka wcześniej znalezionych problemów.
 
+Proces naprawy jest osobny od triage: zgłoszenie otwiera plan z pakietami,
+zależnościami i alternatywami; wybrany wariant jest symulowany na kopii grafu.
+Podgląd przed/po i ograniczenia są zatwierdzane przed utworzeniem szkicu MCP,
+a zastosowanie wymaga osobnego działania. Hash świata/operacji, wersja audytora
+i konfiguracja są ponownie sprawdzane we wspólnej ścieżce zastosowania przez UI
+i MCP. Plan, akceptacja, zastosowanie i cofnięcie mają historię w bazie edytora.
+Automatyczny przepis obejmuje rozpoznaną prostą wymianę bez checkpointu:
+przenosi pobranie składników na końcowe potwierdzenie jako jeden pakiet.
+Inne dialogi mogą dostać konkretny plan przez MCP. Symulacja napraw wspiera
+precyzyjne patche dialogów; zmiany map, instancji i mechanik silnika pozostają
+zadaniami do opracowania, nie są zastępowane zgadywanymi operacjami. Zależne
+questy są badane do limitu kosztu, pozostałe są jawnie wymienione do sprawdzenia.
+
 Granice modelu są jawne: brak rzeczywistego punktu odrodzenia, cykl życia
 instancji, zależności od innych questów, sezony, wyposażone przedmioty,
 współdzielone liczniki, ekonomia, grupowy przydział łupu i przepełnienie torby

@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\DB;
 
 class QuestSafetyService
 {
-    public function __construct(private readonly WorldLoader $loader, private readonly QuestSafetyAnalyzer $analyzer, private readonly SpatialAudit $spatial, private readonly WorldTemplateConnectionResolver $resolver) {}
+    public function __construct(private readonly WorldLoader $loader, private readonly QuestSafetyAnalyzer $analyzer, private readonly SpatialAudit $spatial, private readonly WorldTemplateConnectionResolver $resolver, private readonly ExchangeRiskAudit $exchanges) {}
 
     public function connection(string $world): Connection
     {
@@ -76,7 +76,8 @@ class QuestSafetyService
         $report = $this->analyzer->analyze($snapshot, $questId, config('quest_safety', []));
         $dialogs = $snapshot->relatedDialogs($questId);
         $spatial = $this->spatial->inspect($snapshot, $questId, $dialogs, config('quest_safety', []));
-        $report['issues'] = [...$report['issues'], ...$spatial['issues']];
+        $exchanges = $this->exchanges->inspect($snapshot, $questId, $dialogs);
+        $report['issues'] = [...$report['issues'], ...$spatial['issues'], ...$exchanges['issues']];
         $mapIds = [];
         foreach ($report['issues'] as $issue) {
             foreach ([$issue['position']['map_id'] ?? null, $issue['before']['position']['map_id'] ?? null, $issue['after']['position']['map_id'] ?? null] as $id) {
@@ -97,7 +98,7 @@ class QuestSafetyService
             $report['maps'][$mapId] = ['id' => $mapId, 'name' => $map['name'], 'width' => $map['width'], 'height' => $map['height'], 'collision' => $map['collision'],
                 'npcs' => array_map(fn ($npc) => ['id' => $npc['id'], 'name' => $npc['base']['name'] ?? 'NPC', 'category' => $npc['base']['category'] ?? 'NPC', 'type' => $npc['base']['type'] ?? 0, 'x' => $npc['location']['x'], 'y' => $npc['location']['y']], $snapshot->npcsByMap[$mapId] ?? [])];
         }
-        $report['uncertainty'] = array_values(array_unique([...$report['uncertainty'], ...$spatial['uncertainty']]));
+        $report['uncertainty'] = array_values(array_unique([...$report['uncertainty'], ...$spatial['uncertainty'], ...$exchanges['uncertainty']]));
         if ($report['uncertainty'] !== [] && $report['status'] === 'analyzed') {
             $report['status'] = 'conditional';
             $report['complete'] = false;

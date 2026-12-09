@@ -8,6 +8,7 @@ const props=defineProps<{issue:SafetyIssue;maps?:Record<number,SafetyMap>;dialog
 const emit=defineEmits<{focusNode:[id:number]}>();
 const statuses=[{label:'Nowe',value:'new'},{label:'Potwierdzone przez administratora',value:'confirmed'},{label:'Świadomy wyjątek',value:'intentional'},{label:'Fałszywy alarm',value:'false_positive'}];
 const form=useForm({status:props.issue.status,note:''});
+const repair=useForm({});
 const expanded=ref(false);
 const statusLabels:Record<string,string>={new:'Nowe',confirmed:'Potwierdzone',intentional:'Świadomy wyjątek',false_positive:'Fałszywy alarm',resolved:'Naprawione'};
 const eventLabels:Record<string,string>={choose:'Wybór odpowiedzi',node:'Wypowiedź NPC',edge:'Przejście w dialogu',visit:'Dojście do NPC',interrupt:'Przerwanie rozmowy',respawn:'Odrodzenie',battle_loss:'Przegrana walka',battle_win:'Wygrana walka',loot_rejected_or_unassigned:'Nieodebrany lub nieprzydzielony łup',farm_loot:'Zdobycie łupu',buy:'Zakup',death:'Śmierć',destroy_item:'Utrata przedmiotu',auto_progress:'Wykonanie automatycznego celu etapu',daily_reset:'Przejście następnego dnia',gather:'Podniesienie przedmiotu',death_on_route:'Śmierć podczas podróży',leave_through_directed_passage:'Wyjście przejściem jednokierunkowym',use_teleport_item:'Użycie przedmiotu teleportującego',external_teleport:'Wyjście zwojem zdobytym wcześniej',answer_timeout:'Upłynął czas na odpowiedź',close_deposit:'Zamknięcie depozytu',store_in_deposit:'Odłożenie do depozytu',take_from_deposit:'Odbiór z depozytu',lose_item:'Utrata przedmiotu'};
@@ -34,10 +35,12 @@ const describe=(entry:Record<string,any>):string=>{
         <p class="text-sm">Quest #{{issue.quest_id}} · Etap {{issue.payload.step_id??'—'}} · Dialog {{issue.dialog_id??'—'}} · Węzeł {{issue.payload.node_id??'—'}} · {{issue.code}}</p>
         <p v-if="issue.payload.suggestion" class="text-sm">{{issue.payload.suggestion}}</p>
         <div class="flex flex-wrap gap-2">
+            <Button v-if="issue.is_present" label="Rozwiąż problem" icon="pi pi-wrench" size="small" :loading="repair.processing" @click="repair.post(route('quest-repairs.store',{issue:issue.id}))" />
             <Link :href="route('quests.show',{quest:issue.quest_id})"><Button label="Otwórz quest" text size="small" /></Link>
             <Button v-if="dialogId===issue.dialog_id&&issue.payload.node_id" label="Pokaż węzeł" text size="small" @click="emit('focusNode',issue.payload.node_id)" />
             <Link v-else-if="issue.dialog_id" :href="route('dialogs.show',{dialog:issue.dialog_id})"><Button label="Otwórz dialog" text size="small" /></Link>
         </div>
+        <p v-if="Object.keys(repair.errors).length" role="alert">{{Object.values(repair.errors).join(' ')}}</p>
         <details @toggle="expanded=($event.target as HTMLDetailsElement).open">
             <summary class="cursor-pointer font-semibold">Scenariusz, droga i stan gracza</summary>
             <div v-if="expanded" class="flex flex-col gap-4 pt-3">

@@ -81,6 +81,12 @@ Route::middleware(['auth'])->group(function () {
                     Route::get('/dashboard', DashboardController::class)->name('dashboard');
                     Route::post('dialog-integrity/refresh', [\App\Http\Controllers\DialogIntegrityController::class, 'refresh'])->name('dialog-integrity.refresh');
                     Route::get('quest-safety', [\App\Http\Controllers\QuestSafetyController::class, 'index'])->name('quest-safety.index');
+                    Route::post('quest-safety/issues/{issue}/repair', [\App\Http\Controllers\QuestRepairPlanController::class, 'store'])->whereNumber('issue')->name('quest-repairs.store');
+                    Route::get('quest-repairs/{plan}', [\App\Http\Controllers\QuestRepairPlanController::class, 'show'])->whereNumber('plan')->name('quest-repairs.show');
+                    Route::post('quest-repairs/{plan}/simulate', [\App\Http\Controllers\QuestRepairPlanController::class, 'simulate'])->whereNumber('plan')->name('quest-repairs.simulate');
+                    Route::post('quest-repairs/{plan}/approve', [\App\Http\Controllers\QuestRepairPlanController::class, 'approve'])->whereNumber('plan')->name('quest-repairs.approve');
+                    Route::post('quest-repairs/{plan}/apply', [\App\Http\Controllers\QuestRepairPlanController::class, 'apply'])->whereNumber('plan')->name('quest-repairs.apply');
+                    Route::post('quest-repairs/{plan}/revoke', [\App\Http\Controllers\QuestRepairPlanController::class, 'revoke'])->whereNumber('plan')->name('quest-repairs.revoke');
                     Route::post('quest-safety/scan', [\App\Http\Controllers\QuestSafetyController::class, 'scan'])->name('quest-safety.scan');
                     Route::patch('quest-safety/issues/{issue}', [\App\Http\Controllers\QuestSafetyController::class, 'update'])->whereNumber('issue')->name('quest-safety.issues.update');
                     Route::post('quests/{quest}/safety', [\App\Http\Controllers\QuestSafetyController::class, 'quest'])->name('quests.safety.scan');

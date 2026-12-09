@@ -2387,6 +2387,8 @@ class VirtigiaContentServerTest extends TestCase
             'dialog graph' => [GetDialogGraphTool::class, 'get_dialog_graph'],
             'quest' => [GetQuestTool::class, 'get_quest'],
             'quest safety' => [\App\Mcp\Tools\Virtigia\GetQuestSafetyReportTool::class, 'get_quest_safety_report'],
+            'draft quest repair' => [\App\Mcp\Tools\Virtigia\DraftQuestRepairPlanTool::class, 'draft_quest_repair_plan'],
+            'get quest repair' => [\App\Mcp\Tools\Virtigia\GetQuestRepairPlanTool::class, 'get_quest_repair_plan'],
             'inspect retro npc' => [InspectRetroNpcTool::class, 'inspect_retro_npc'],
             'retro build options' => [GetRetroBuildOptionsTool::class, 'get_retro_build_options'],
             'retro combat simulation' => [SimulateRetroCombatTool::class, 'simulate_retro_combat'],

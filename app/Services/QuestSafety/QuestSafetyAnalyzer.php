@@ -7,7 +7,7 @@ use App\Services\GridPathfinder;
 
 class QuestSafetyAnalyzer
 {
-    public const VERSION = 1;
+    public const VERSION = 2;
 
     public function __construct(private readonly GridPathfinder $paths) {}
 
