@@ -18,6 +18,7 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->singleton('asset-url', fn (): AssetUrlGenerator => new AssetUrlGenerator);
+        $this->app->scoped(\App\Services\QuestSafety\WorldAuditInvalidator::class);
         $this->app->bind(\Laravel\Mcp\Server\Methods\CallTool::class, \App\Services\Mcp\TrackedCallTool::class);
     }
 
@@ -28,6 +29,14 @@ class AppServiceProvider extends ServiceProvider
     {
 
         JsonResource::withoutWrapping();
+        foreach (['eloquent.saved: *', 'eloquent.deleted: *', 'eloquent.restored: *'] as $modelEvent) {
+            Event::listen($modelEvent, function (string $name, array $payload): void {
+                $model = $payload[0] ?? null;
+                if ($model instanceof \App\Models\DynamicModel && in_array($model->getTable(), \App\Services\QuestSafety\WorldLoader::TABLES, true)) {
+                    app(\App\Services\QuestSafety\WorldAuditInvalidator::class)->invalidate($model->getConnection());
+                }
+            });
+        }
 
         if (config('app.force_https')) {
             URL::forceScheme('https');

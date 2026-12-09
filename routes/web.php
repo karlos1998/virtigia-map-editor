@@ -80,6 +80,10 @@ Route::middleware(['auth'])->group(function () {
 
                     Route::get('/dashboard', DashboardController::class)->name('dashboard');
                     Route::post('dialog-integrity/refresh', [\App\Http\Controllers\DialogIntegrityController::class, 'refresh'])->name('dialog-integrity.refresh');
+                    Route::get('quest-safety', [\App\Http\Controllers\QuestSafetyController::class, 'index'])->name('quest-safety.index');
+                    Route::post('quest-safety/scan', [\App\Http\Controllers\QuestSafetyController::class, 'scan'])->name('quest-safety.scan');
+                    Route::patch('quest-safety/issues/{issue}', [\App\Http\Controllers\QuestSafetyController::class, 'update'])->whereNumber('issue')->name('quest-safety.issues.update');
+                    Route::post('quests/{quest}/safety', [\App\Http\Controllers\QuestSafetyController::class, 'quest'])->name('quests.safety.scan');
                     Route::post('dialogs/{dialog}/integrity', [\App\Http\Controllers\DialogIntegrityController::class, 'dialog'])->name('dialogs.integrity.refresh');
                     Route::get('ai-change-sets', [AiChangeSetController::class, 'index'])->name('ai-change-sets.index');
                     Route::get('ai-change-sets/{aiChangeSet}', [AiChangeSetController::class, 'show'])->name('ai-change-sets.show');

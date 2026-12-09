@@ -1,0 +1,762 @@
+{
+  "provenance": "Retro quest 11, map 292 and dialogs 249/250 read through Map Editor MCP. Recovery is projected from the room back to the real entrance (20,25); goal is the boss handoff step 44, not the complete quest reward.",
+  "map": {
+    "id": 292,
+    "width": 32,
+    "height": 32,
+    "collision": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000110001100000000000000000000000010011100100000000000000000000000100000001000000000000000000000001000000010000000000000000000000010000000100000000000000000000000100000001000000000000000000000000100000100000000000000000000000001000001000000000000000000000000001101100000000000000000000000000001010000000000000000000000000000010100000000000000000000000000000101000000000000000000000000000001010000000000000000000000000000010100000000000000000000000000000101000000000000000000000000000001010000000000111100001000000000010100000000010000110101110000000101111111111000000010000010000001000000000000001000100001000000001111111111100011000000010000000000000000000100000010001000000000000000000001000001101100000000000000000000001111100100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "name": "Opactwo piwnica",
+    "respawn_point_id": 1
+  },
+  "guard": {
+    "id": 249,
+    "name": "Mroczny strażnik opactwo",
+    "shared_by_npcs": [
+      {
+        "npc_id": 140,
+        "base_npc_id": 99,
+        "name": "Mroczny strażnik",
+        "locations": [
+          {
+            "location_id": 140,
+            "map_id": 292,
+            "map_name": "Opactwo piwnica",
+            "x": 24,
+            "y": 24
+          }
+        ]
+      },
+      {
+        "npc_id": 29250,
+        "base_npc_id": 99,
+        "name": "Mroczny strażnik",
+        "locations": [
+          {
+            "location_id": 29896,
+            "map_id": 21213,
+            "map_name": "Siedziba MG",
+            "x": 15,
+            "y": 27
+          }
+        ]
+      }
+    ],
+    "nodes": [
+      {
+        "id": 1969,
+        "type": "start",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "content": null,
+        "action_data": null,
+        "additional_actions": null,
+        "shop_id": null,
+        "hotel_id": null,
+        "options": []
+      },
+      {
+        "id": 1970,
+        "type": "special",
+        "position": {
+          "x": 556,
+          "y": 0
+        },
+        "content": "Czego tutaj szukasz? Odejdź, a nic ci nie zrobię.",
+        "action_data": null,
+        "additional_actions": [],
+        "shop_id": null,
+        "hotel_id": null,
+        "options": [
+          {
+            "id": 3270,
+            "label": "Kim jesteś? Bo chyba tu nie mieszkasz...",
+            "rules": {
+              "items": {
+                "value": [
+                  22057
+                ],
+                "consume": false,
+                "value2": [
+                  1
+                ]
+              }
+            },
+            "additional_action": null,
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 0
+          },
+          {
+            "id": 3309,
+            "label": "Co robisz w tej piwnicy?",
+            "rules": {
+              "questStep": {
+                "value": [
+                  "s-42"
+                ],
+                "consume": false,
+                "value2": null
+              },
+              "items": {
+                "value": [
+                  22057
+                ],
+                "consume": false,
+                "value2": [
+                  1
+                ]
+              }
+            },
+            "additional_action": null,
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 1
+          },
+          {
+            "id": 3310,
+            "label": "O mam znalazłem! O to mi chodziło - obleśna pajęczyna sprzed 100 lat.",
+            "rules": [],
+            "additional_action": null,
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 2
+          }
+        ]
+      },
+      {
+        "id": 1995,
+        "type": "special",
+        "position": {
+          "x": 1112,
+          "y": 0
+        },
+        "content": "Nie twoja sprawa i radzę ci trzymać się z daleka.",
+        "action_data": null,
+        "additional_actions": [],
+        "shop_id": null,
+        "hotel_id": null,
+        "options": [
+          {
+            "id": 3311,
+            "label": "Zakończ.",
+            "rules": null,
+            "additional_action": null,
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 0
+          }
+        ]
+      },
+      {
+        "id": 1996,
+        "type": "special",
+        "position": {
+          "x": 1112,
+          "y": 276
+        },
+        "content": "Stoję, żegnam.",
+        "action_data": null,
+        "additional_actions": [],
+        "shop_id": null,
+        "hotel_id": null,
+        "options": [
+          {
+            "id": 3312,
+            "label": "Widzę, że stoisz, ale czegoś pilnujesz. Kim są tamci ludzie?",
+            "rules": [],
+            "additional_action": null,
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 0
+          },
+          {
+            "id": 3313,
+            "label": "Żegnam.",
+            "rules": [],
+            "additional_action": null,
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 1
+          }
+        ]
+      },
+      {
+        "id": 1997,
+        "type": "special",
+        "position": {
+          "x": 1668,
+          "y": 0
+        },
+        "content": "Odejdź bo... [ sięga ręką pod płaszcz. ]",
+        "action_data": null,
+        "additional_actions": [],
+        "shop_id": null,
+        "hotel_id": null,
+        "options": [
+          {
+            "id": 3314,
+            "label": "Bo co szmaciarzu? Wiem, że napadliście na karawanę i myślicie, że bezkarnie można się legitymować skradzionym symbolem Gildii Zabójców? Przeliczyliście się, taeraz za to zapłacicie wszyscy, co do jednego!",
+            "rules": [],
+            "additional_action": null,
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 0
+          },
+          {
+            "id": 3315,
+            "label": "Spokojnie, bez nerwów.",
+            "rules": [],
+            "additional_action": null,
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 1
+          }
+        ]
+      },
+      {
+        "id": 1998,
+        "type": "special",
+        "position": {
+          "x": 2224,
+          "y": 0
+        },
+        "content": "Zatłukę cię jak psa!",
+        "action_data": null,
+        "additional_actions": [],
+        "shop_id": null,
+        "hotel_id": null,
+        "options": [
+          {
+            "id": 3316,
+            "label": "[ Użyj zatrutego sztyletu. ]",
+            "rules": {
+              "items": {
+                "value": [
+                  22057
+                ],
+                "consume": true,
+                "value2": [
+                  1
+                ]
+              }
+            },
+            "additional_action": null,
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 0
+          },
+          {
+            "id": 3317,
+            "label": "[ Uciekaj ]",
+            "rules": [],
+            "additional_action": null,
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 1
+          }
+        ]
+      },
+      {
+        "id": 1999,
+        "type": "special",
+        "position": {
+          "x": 2780,
+          "y": 0
+        },
+        "content": "[ Ogłuszawszy strażnika trucizną, przemykasz się za jego plecami. ]",
+        "action_data": null,
+        "additional_actions": [],
+        "shop_id": null,
+        "hotel_id": null,
+        "options": [
+          {
+            "id": 3318,
+            "label": "dalej",
+            "rules": [],
+            "additional_action": null,
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 0
+          }
+        ]
+      },
+      {
+        "id": 2015,
+        "type": "special",
+        "position": {
+          "x": 556,
+          "y": 302
+        },
+        "content": "[ Strażnik jest oszołomiony trucizną ze sztyletu Mrocznego Zgrzyta. ] Co robisz?",
+        "action_data": null,
+        "additional_actions": [],
+        "shop_id": null,
+        "hotel_id": null,
+        "options": [
+          {
+            "id": 3343,
+            "label": "Przeciśnij się obok ogłuszonego strażnika do środka.",
+            "rules": [],
+            "additional_action": null,
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 0
+          },
+          {
+            "id": 3344,
+            "label": "Przeciśnij się obok ogłuszonego strażnika na zewnątrz.",
+            "rules": [],
+            "additional_action": null,
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 1
+          },
+          {
+            "id": 3345,
+            "label": "Nic",
+            "rules": [],
+            "additional_action": null,
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 2
+          }
+        ]
+      },
+      {
+        "id": 2016,
+        "type": "special",
+        "position": {
+          "x": 1112,
+          "y": 552
+        },
+        "content": "[ Bandzior się ocknął i wbił sztylet w twoje ciało. Tracisz przytomność. ]",
+        "action_data": null,
+        "additional_actions": [],
+        "shop_id": null,
+        "hotel_id": null,
+        "options": [
+          {
+            "id": 3346,
+            "label": "dalej",
+            "rules": [],
+            "additional_action": "SELF_KILL",
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 0
+          }
+        ]
+      },
+      {
+        "id": 2020,
+        "type": "teleportation",
+        "position": {
+          "x": 3336,
+          "y": 0
+        },
+        "content": null,
+        "action_data": {
+          "teleportation": {
+            "mapId": 292,
+            "x": 25,
+            "y": 24
+          }
+        },
+        "additional_actions": null,
+        "shop_id": null,
+        "hotel_id": null,
+        "options": [
+          {
+            "id": 3350,
+            "label": "Zakończ.",
+            "rules": null,
+            "additional_action": null,
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 0
+          }
+        ]
+      },
+      {
+        "id": 2021,
+        "type": "teleportation",
+        "position": {
+          "x": 1112,
+          "y": 828
+        },
+        "content": null,
+        "action_data": {
+          "teleportation": {
+            "mapId": 292,
+            "x": 23,
+            "y": 24
+          }
+        },
+        "additional_actions": null,
+        "shop_id": null,
+        "hotel_id": null,
+        "options": [
+          {
+            "id": 3351,
+            "label": "Zakończ.",
+            "rules": null,
+            "additional_action": null,
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 0
+          }
+        ]
+      }
+    ],
+    "edges": [
+      {
+        "id": 2213,
+        "source_node_id": 1969,
+        "source_option_id": null,
+        "source_handle": null,
+        "target_node_id": 1970,
+        "rules": []
+      },
+      {
+        "id": 2240,
+        "source_node_id": null,
+        "source_option_id": 3270,
+        "source_handle": null,
+        "target_node_id": 1995,
+        "rules": []
+      },
+      {
+        "id": 2241,
+        "source_node_id": null,
+        "source_option_id": 3309,
+        "source_handle": null,
+        "target_node_id": 1996,
+        "rules": []
+      },
+      {
+        "id": 2242,
+        "source_node_id": null,
+        "source_option_id": 3312,
+        "source_handle": null,
+        "target_node_id": 1997,
+        "rules": null
+      },
+      {
+        "id": 2259,
+        "source_node_id": 1969,
+        "source_option_id": null,
+        "source_handle": null,
+        "target_node_id": 2015,
+        "rules": {
+          "questStep": {
+            "value": [
+              "s-45"
+            ],
+            "consume": false,
+            "value2": null
+          }
+        }
+      },
+      {
+        "id": 2261,
+        "source_node_id": null,
+        "source_option_id": 3343,
+        "source_handle": null,
+        "target_node_id": 2016,
+        "rules": null
+      },
+      {
+        "id": 2264,
+        "source_node_id": null,
+        "source_option_id": 3314,
+        "source_handle": null,
+        "target_node_id": 1998,
+        "rules": null
+      },
+      {
+        "id": 2265,
+        "source_node_id": null,
+        "source_option_id": 3316,
+        "source_handle": null,
+        "target_node_id": 1999,
+        "rules": []
+      },
+      {
+        "id": 2266,
+        "source_node_id": null,
+        "source_option_id": 3318,
+        "source_handle": null,
+        "target_node_id": 2020,
+        "rules": null
+      },
+      {
+        "id": 2267,
+        "source_node_id": null,
+        "source_option_id": 3344,
+        "source_handle": null,
+        "target_node_id": 2021,
+        "rules": null
+      },
+      {
+        "id": 11356,
+        "source_node_id": 1969,
+        "source_option_id": null,
+        "source_handle": null,
+        "target_node_id": 2020,
+        "rules": {
+          "questStep": {
+            "value": [
+              "s-43",
+              "s-44"
+            ],
+            "value2": null,
+            "consume": false
+          }
+        }
+      }
+    ]
+  },
+  "boss": {
+    "id": 250,
+    "name": "Szef mrocznych typów opactwo",
+    "shared_by_npcs": [
+      {
+        "npc_id": 141,
+        "base_npc_id": 100,
+        "name": "Szef mrocznych typów",
+        "locations": [
+          {
+            "location_id": 141,
+            "map_id": 292,
+            "map_name": "Opactwo piwnica",
+            "x": 29,
+            "y": 22
+          }
+        ]
+      },
+      {
+        "npc_id": 29251,
+        "base_npc_id": 100,
+        "name": "Szef mrocznych typów",
+        "locations": [
+          {
+            "location_id": 29897,
+            "map_id": 21213,
+            "map_name": "Siedziba MG",
+            "x": 19,
+            "y": 26
+          }
+        ]
+      }
+    ],
+    "nodes": [
+      {
+        "id": 1971,
+        "type": "start",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "content": null,
+        "action_data": null,
+        "additional_actions": null,
+        "shop_id": null,
+        "hotel_id": null,
+        "options": []
+      },
+      {
+        "id": 1972,
+        "type": "special",
+        "position": {
+          "x": 435.67696390050446,
+          "y": 45.11797593366964
+        },
+        "content": "Do diabła z tobą! Zawsze znajdzie się jakiś chojrak, który myśli, że zmieni świat!",
+        "action_data": null,
+        "additional_actions": [],
+        "shop_id": null,
+        "hotel_id": null,
+        "options": [
+          {
+            "id": 3271,
+            "label": "Wymordowaliście niewinnych ludzi! Czas za to zapłacić! Ale zanim cię zaszlachtuję, jak prosię, powiesz mi, kto was do tego wynajął!",
+            "rules": [],
+            "additional_action": null,
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 0
+          }
+        ]
+      },
+      {
+        "id": 2001,
+        "type": "special",
+        "position": {
+          "x": 836,
+          "y": 16.5
+        },
+        "content": "[ Spluwa. ] Nic nie powiem, bo jesteś za głupi, żeby zrozumieć pewne rzeczy.",
+        "action_data": null,
+        "additional_actions": [],
+        "shop_id": null,
+        "hotel_id": null,
+        "options": [
+          {
+            "id": 3320,
+            "label": "[ Przywal mu w nos. ]",
+            "rules": [],
+            "additional_action": null,
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 0
+          },
+          {
+            "id": 3321,
+            "label": "[ Przywal mu w brzuch. ]",
+            "rules": [],
+            "additional_action": null,
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 1
+          },
+          {
+            "id": 3322,
+            "label": "[ Zostaw go. ]",
+            "rules": [],
+            "additional_action": null,
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 2
+          }
+        ]
+      },
+      {
+        "id": 2002,
+        "type": "special",
+        "position": {
+          "x": 1298,
+          "y": 132.5
+        },
+        "content": "[ Z wyraźnym bólem. ] Aaaa! Wszystko jest w skrzyni, otwórz skrzynię! Nie bij więcej.",
+        "action_data": null,
+        "additional_actions": {
+          "setQuestStep": {
+            "value": 44
+          }
+        },
+        "shop_id": null,
+        "hotel_id": null,
+        "options": [
+          {
+            "id": 3323,
+            "label": "Zakończ.",
+            "rules": null,
+            "additional_action": null,
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 0
+          }
+        ]
+      },
+      {
+        "id": 2003,
+        "type": "special",
+        "position": {
+          "x": 1300,
+          "y": -126.5
+        },
+        "content": "Ha, ha, ha! Tylko na tyle cię stać? A masz!",
+        "action_data": null,
+        "additional_actions": [],
+        "shop_id": null,
+        "hotel_id": null,
+        "options": [
+          {
+            "id": 3324,
+            "label": "dalej",
+            "rules": [],
+            "additional_action": "SELF_KILL",
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 0
+          }
+        ]
+      },
+      {
+        "id": 2019,
+        "type": "special",
+        "position": {
+          "x": 380.77243083613916,
+          "y": -201.00563181253528
+        },
+        "content": "Czego tu?!",
+        "action_data": null,
+        "additional_actions": [],
+        "shop_id": null,
+        "hotel_id": null,
+        "options": [
+          {
+            "id": 3349,
+            "label": "Zakończ.",
+            "rules": null,
+            "additional_action": null,
+            "additional_actions": null,
+            "cooldown": null,
+            "order": 0
+          }
+        ]
+      }
+    ],
+    "edges": [
+      {
+        "id": 2214,
+        "source_node_id": 1971,
+        "source_option_id": null,
+        "source_handle": null,
+        "target_node_id": 1972,
+        "rules": {
+          "questStep": {
+            "value": [
+              "s-43"
+            ],
+            "consume": false,
+            "value2": null
+          }
+        }
+      },
+      {
+        "id": 2244,
+        "source_node_id": null,
+        "source_option_id": 3321,
+        "source_handle": null,
+        "target_node_id": 2002,
+        "rules": null
+      },
+      {
+        "id": 2245,
+        "source_node_id": null,
+        "source_option_id": 3320,
+        "source_handle": null,
+        "target_node_id": 2003,
+        "rules": null
+      },
+      {
+        "id": 2246,
+        "source_node_id": null,
+        "source_option_id": 3271,
+        "source_handle": null,
+        "target_node_id": 2001,
+        "rules": null
+      },
+      {
+        "id": 2263,
+        "source_node_id": 1971,
+        "source_option_id": null,
+        "source_handle": null,
+        "target_node_id": 2019,
+        "rules": null
+      }
+    ]
+  }
+}

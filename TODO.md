@@ -59,10 +59,28 @@ pochodzi z łupu, a nie z dialogowej nagrody przed zwycięstwem.
 
 ## Audyt blokad postępu questów — worker i lista problemów administratora
 
-Zaplanować osobną analizę bezpieczeństwa postępu, uruchamianą przy generowaniu
-solucji lub przez powiązany worker. Znalezienie jednej poprawnej ścieżki do końca
-nie dowodzi, że gracz może kontynuować po przegranej, utracie przedmiotu albo
-opuszczeniu lokacji. To kierunek do opracowania; na razie bez implementacji.
+Zaimplementowano osobny audyt bezpieczeństwa (`QuestSafety`), niezależny od
+generatora poprawnej solucji. Worker buduje graf stanów gracza i szuka drogi
+do zakończenia po przerwaniu rozmowy, śmierci, przegranej, nieodebraniu łupu,
+utracie przedmiotu, depozycie oraz opuszczeniu lokacji. `GridPathfinder` to
+wspólny backendowy BFS po czterech sąsiadach; `WorldNavigator` łączy regiony
+przez skierowane przejścia, klucze i dostępne teleporty dialogowe. NPC blokują
+pola, dekoracje nie blokują; moby są optymistycznie możliwe do pokonania.
+
+Planowanie co 10 minut lub `quests:audit {world?} {--quest=} {--force}`.
+Zmiany treści unieważniają raport; skan używa pełnego hasha danych i konfiguracji.
+Wyniki są w osobnej liście „Problemy z questami” oraz zakładkach questa i dialogu.
+Raport zawiera kroki, stan przed/po zdarzeniu, siatkę kolizji z blokującymi NPC,
+wersję danych, założenia, ograniczenia i historię ocen administratora. MCP
+`get_quest_safety_report` udostępnia te same zapisane wyniki bez zmian w grze.
+Niepełny skan nie zamyka wcześniej znalezionych problemów.
+
+Granice modelu są jawne: brak rzeczywistego punktu odrodzenia, cykl życia
+instancji, zależności od innych questów, sezony, wyposażone przedmioty,
+współdzielone liczniki, ekonomia, grupowy przydział łupu i przepełnienie torby
+oznaczają niepewność. Budżet stanów/czasu/geometrii daje wynik niepełny.
+Nie opisujemy takiego wyniku jako dowodu poprawności. Ogólne mechaniki silnika
+z poprzedniej sekcji pozostają odrębnymi decyzjami; audyt ich nie zmienia.
 
 ### Przypadek referencyjny: Retro, quest 11
 
@@ -74,9 +92,11 @@ zmiany kroku 43. Gracz odradza się bez sztyletu, a strażnik blokuje jedyne
 dojście do szefa. Sama solucja poprawnej odpowiedzi nie ujawniała tej blokady.
 Wdrożona poprawka dodaje powrót za strażnika na krokach 43 i 44, na (25,24),
 bez ponownego sztyletu (change set 13cc6115-9bec-436a-942a-20cf2a76b3c5).
-Zachować ten przypadek jako przyszły test regresji audytora.
+Ten przypadek jest testem regresji: rzeczywiste dialogi 249/250 i kolizje mapy
+292 są w fixture. Test porównuje dawną blokadę z poprawionym powrotem; zakres
+testu to wznowienie rozmowy z szefem, nie symulacja całego questa 11.
 
-### Zakres analizy do zaprojektowania
+### Zakres i kontrakt analizy
 
 - **Dojście do celu.** Pathfinder po siatce kolizji z uwzględnieniem blokujących
   NPC i skierowanych przejść między mapami. Połączyć go z grafem dialogów:
@@ -125,10 +145,14 @@ Zachować ten przypadek jako przyszły test regresji audytora.
   fałszywy alarm. Po zmianach ponawiać analizę; deduplikować problem po
   przyczynie i zachować historię. Automatyczna diagnoza nie wdraża poprawek.
 
-### Przyszłe testy
+### Testy regresji i dalsze rozszerzenia
 
-Quest 11 przed i po poprawce; przegrana w walce przy zachowanym kroku; zużyty
+Objęte testami: quest 11 przed i po poprawce; przegrana przy zachowanym kroku; zużyty
 bilet do mapy specjalnej i wyjście zwojem; utrata jednorazowego niequestowego
 itemu; działające ponowne wydanie itemu lub ponowna walka; przedmiot odłożony
 w depozycie; alternatywna droga wejścia; NPC blokujący jedyny korytarz; przejście
-jednokierunkowe; brak danych o odrodzeniu/instancji i przekroczenie limitu analizy.
+jednokierunkowe; brak danych o odrodzeniu i przekroczenie limitu analizy;
+profile profesji, obie gałęzie minigry, timeout śmierci, wycofana edycja,
+deduplikacja, historia, nieaktualny worker i niepełny skan. Dalsze rozszerzenia
+kontraktu wymagają własnych fixture, szczególnie cyklu życia instancji,
+uprawnień depozytu wielu postaci i osobistych nagród walk grupowych.

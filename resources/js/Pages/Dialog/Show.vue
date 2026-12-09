@@ -16,6 +16,8 @@ import DialogEdge from '@/Pages/Dialog/DialogEdge.vue';
 import DialogActivityLogsTable from '@/Pages/Dialog/Partials/DialogActivityLogsTable.vue';
 import DialogDebugPanel from '@/Pages/Dialog/Partials/DialogDebugPanel.vue';
 import DialogIntegrityPanel from '@/Components/DialogIntegrityPanel.vue';
+import QuestSafetyPanel from '@/Components/QuestSafetyPanel.vue';
+import type { QuestSafety } from '@/Resources/QuestSafety.resource';
 import type { DialogIntegrity } from '@/Resources/DialogIntegrity.resource';
 import DialogQuestAvailabilityPanel from '@/Pages/Dialog/Partials/DialogQuestAvailabilityPanel.vue';
 import type { DialogQuestAvailability } from '@/Resources/DialogQuestAvailability.resource';
@@ -44,6 +46,7 @@ type DialogNodeLayoutPositions = Record<string, {
 const props = defineProps<{
     dialog: DialogResource,
     integrity: DialogIntegrity,
+    safety: QuestSafety,
     nodes: any[], //todo
     edges: any[],
     npcs: NpcWithLocationsResource[],
@@ -966,7 +969,7 @@ const items = ref([
                     <i class="pi pi-code mr-2" aria-hidden="true" />
                     Debug
                 </Tab>
-                <Tab value="integrity">Analiza wymian</Tab>
+                <Tab value="integrity">Problemy z questami</Tab>
             </TabList>
 
             <TabPanels>
@@ -1195,6 +1198,8 @@ const items = ref([
                     <DialogDebugPanel v-if="activeTab === 'debug'" :key="props.dialog.id" :dialog-id="props.dialog.id" />
                 </TabPanel>
                 <TabPanel value="integrity" class="dialog-scroll-panel">
+                    <QuestSafetyPanel :safety="props.safety" :dialog-id="props.dialog.id" @focus-node="focusIntegrityNode" />
+                    <hr class="my-6" />
                     <DialogIntegrityPanel :integrity="props.integrity" :dialog-id="props.dialog.id" @focus-node="focusIntegrityNode" />
                 </TabPanel>
             </TabPanels>

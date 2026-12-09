@@ -16,6 +16,7 @@ type Data = {
 
 const expandedRows = ref();
 const page = usePage();
+const safetySummary=computed(()=>page.props.safetySummary as Record<number,{count:number;complete:boolean;fresh:boolean}>);
 const integritySummary = computed(() => page.props.integritySummary as Record<number, {count: number; complete: boolean}>);
 
 const formatDate = (value: string | null): string => {
@@ -48,6 +49,10 @@ const formatDate = (value: string | null): string => {
                 </IconField>
             </div>
         </template>
+
+        <AdvanceColumn field="safety" header="Audyt postępu">
+            <template #body="{data}:Data"><Link :href="route('quest-safety.index',{dialog_id:data.id})"><Tag v-if="safetySummary?.[data.id]" :severity="safetySummary[data.id].count?'danger':'secondary'" :value="`${safetySummary[data.id].count} zgłoszeń${safetySummary[data.id].complete?'':' · niepełny'}${safetySummary[data.id].fresh?'':' · nieaktualny'}`" /><span v-else>Nieprzeanalizowany</span></Link></template>
+        </AdvanceColumn>
 
         <AdvanceColumn field="id" header="ID" style="width: 5%" sortable />
         <AdvanceColumn field="integrity" header="Analiza wymian">

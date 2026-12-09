@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="pl">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Podgląd audytu questa — fixture</title></head>
+<body style="background:#f8fafc;color:#1f2937"><div id="app" style="color:#1f2937"></div>
+<script type="module">
+import {createApp,h} from 'vue';
+import PrimeVue from 'primevue/config';
+import Aura from '@primevue/themes/aura';
+import Panel from '/resources/js/Components/QuestSafetyPanel.vue';
+import source from './quest-11-guard-recovery.json';
+import '/resources/js/assets/styles.scss';
+import '/resources/js/assets/tailwind.css';
+window.Ziggy={url:location.origin,defaults:{},routes:{'quests.show':{uri:'fixture/quests/{quest}',methods:['GET']},'dialogs.show':{uri:'fixture/dialogs/{dialog}',methods:['GET']},'quests.safety.scan':{uri:'fixture/quests/{quest}/scan',methods:['POST']},'quest-safety.scan':{uri:'fixture/scan',methods:['POST']},'quest-safety.index':{uri:'fixture/problems',methods:['GET']},'quest-safety.issues.update':{uri:'fixture/problems/{issue}',methods:['PATCH']}}};
+const start={map_id:292,x:20,y:25},target={map_id:292,x:29,y:22};
+const map={...source.map,id:292,name:'Opactwo — piwnica',npcs:[{id:140,name:'Mroczny strażnik',category:'NPC',type:0,x:24,y:24},{id:141,name:'Szef mrocznych typów',category:'NPC',type:0,x:29,y:22}]};
+const payload={title:'Brak drogi wznowienia: po śmierci',message:'Przed zdarzeniem istnieje droga do końca. Po śmierci strażnik blokuje powrót, a sztylet został już zużyty.',suggestion:'Zapewnij powrót za strażnika na tym samym etapie, bez ponownego sztyletu.',step_id:43,node_id:2000,before:{step:43,items:{},position:{map_id:292,x:25,y:24},profession:'w',level:70},after:{step:43,items:{},position:start},trace:[{type:'choose',option_id:1,label:'[ Przywal mu w nos. ]'},{type:'respawn',position:start}],routes:[],assumptions:[],return_diagnostics:[{npc_id:141,name:'Szef mrocznych typów',target,entry:start,blocking_npcs:{140:'Mroczny strażnik'},path_ignoring_npcs:[{x:20,y:25},{x:23,y:25},{x:24,y:24},{x:25,y:24},{x:29,y:22}],route:{status:'blocked',path:[]}}]};
+const issue={id:1,quest_id:11,dialog_id:250,code:'unrecoverable_death',certainty:'confirmed_in_model',severity:'error',status:'new',is_present:true,first_seen_at:'2026-12-09 18:00',last_seen_at:'2026-12-09 18:00',payload,history:[{from_status:null,to_status:'new',note:'Podgląd komponentu — scenariusz regresji',created_at:'2026-12-09 18:00'}]};
+const safety={available:true,state:null,reports:[{quest_id:11,checked_at:'2026-12-09 18:00',fresh:true,report:{status:'analyzed',complete:true,version:1,uncertainty:[],metrics:{states:125,hazards:14,finishing_states:3},maps:{292:map}}}],issues:[issue]};
+createApp({render:()=>h('main',{class:'p-6 mx-auto max-w-6xl'},[h('p',{class:'mb-4'},'Podgląd komponentów na fixture regresji; przyciski zapisu nie są połączone z serwerem.'),h(Panel,{safety,questId:11})])}).use(PrimeVue,{theme:{preset:Aura}}).mount('#app');
+</script></body></html>

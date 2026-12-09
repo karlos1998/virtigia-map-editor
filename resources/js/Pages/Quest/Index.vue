@@ -4,6 +4,8 @@ import IntegrityRefreshButton from '@/Components/IntegrityRefreshButton.vue';
 import QuestsListTable from "@/Pages/Quest/Partials/QuestsListTable.vue";
 import CreateQuestModal from "@/Pages/Quest/Modals/CreateQuestModal.vue";
 import {ref} from "vue";
+import {Link} from '@inertiajs/vue3';
+import {route} from 'ziggy-js';
 
 const isCreateQuestModalVisible = ref(false);
 </script>
@@ -14,6 +16,7 @@ const isCreateQuestModalVisible = ref(false);
             <CreateQuestModal v-model:visible="isCreateQuestModalVisible" />
             <Button label="Utwórz nowy" @click="isCreateQuestModalVisible = true" />
             <IntegrityRefreshButton class="mt-3" />
+            <Link :href="route('quest-safety.index')" class="block mt-3">Problemy z questami — filtruj blokady dojścia, utraty przedmiotów i powrotu po śmierci</Link>
         </div>
 
         <div class="card">

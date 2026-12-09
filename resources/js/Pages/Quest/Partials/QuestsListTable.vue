@@ -11,6 +11,7 @@ type Data = {
     data: QuestResource
 }
 const page = usePage();
+const safetySummary=computed(()=>page.props.safetySummary as Record<number,{count:number;complete:boolean;fresh:boolean}>);
 const integritySummary = computed(() => page.props.integritySummary as Record<number, {count: number; complete: boolean}>);
 </script>
 
@@ -35,6 +36,9 @@ const integritySummary = computed(() => page.props.integritySummary as Record<nu
         </template>
 
         <AdvanceColumn field="id" header="ID" style="width: 5%" />
+        <AdvanceColumn field="safety" header="Audyt postępu">
+            <template #body="{data}:Data"><Link :href="route('quest-safety.index',{quest_id:data.id})"><Tag v-if="safetySummary?.[data.id]" :severity="safetySummary[data.id].count?'danger':'secondary'" :value="`${safetySummary[data.id].count} zgłoszeń${safetySummary[data.id].complete?'':' · niepełny'}${safetySummary[data.id].fresh?'':' · nieaktualny'}`" /><span v-else>Nieprzeanalizowany</span></Link></template>
+        </AdvanceColumn>
         <AdvanceColumn field="integrity" header="Analiza wymian">
             <template #body="{ data }: Data">
                 <Tag v-if="integritySummary[data.id]" :severity="integritySummary[data.id].count ? 'warn' : 'secondary'" :value="`${integritySummary[data.id].count} ostrzeżeń${integritySummary[data.id].complete ? '' : ' · niepełna'}`" />

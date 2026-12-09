@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import AppLayout from "@/layout/AppLayout.vue";
 import DialogIntegrityPanel from '@/Components/DialogIntegrityPanel.vue';
+import QuestSafetyPanel from '@/Components/QuestSafetyPanel.vue';
+import type { QuestSafety } from '@/Resources/QuestSafety.resource';
 import type { DialogIntegrity } from '@/Resources/DialogIntegrity.resource';
 import { ref, computed, onMounted, watch } from "vue";
 import { route } from "ziggy-js";
@@ -17,6 +19,7 @@ import {
 const props = defineProps<{
     quest: QuestWithStepsResource;
     integrity: DialogIntegrity;
+    safety: QuestSafety;
     seasonalEvents: { id: number; name: string; is_currently_active: boolean }[];
 }>();
 
@@ -178,7 +181,9 @@ watch(questStepSortDirection, (sortDirection) => {
 <template>
     <AppLayout>
         <ConfirmDialog />
-        <div class="card"><DialogIntegrityPanel :integrity="props.integrity" /></div>
+        <Tabs value="details">
+            <TabList><Tab value="details">Przebieg i edycja questa</Tab><Tab value="safety">Problemy z postępem</Tab></TabList>
+            <TabPanels><TabPanel value="details">
 
         <CreateQuestStepModal
             v-model:visible="isCreateQuestStepModalVisible"
@@ -534,6 +539,11 @@ watch(questStepSortDirection, (sortDirection) => {
 <!--                </AccordionPanel>-->
 <!--            </Accordion>-->
 <!--        </div>-->
+            </TabPanel><TabPanel value="safety">
+                <div class="card"><QuestSafetyPanel :safety="props.safety" :quest-id="props.quest.id" /></div>
+                <div class="card"><DialogIntegrityPanel :integrity="props.integrity" /></div>
+            </TabPanel></TabPanels>
+        </Tabs>
     </AppLayout>
 </template>
 

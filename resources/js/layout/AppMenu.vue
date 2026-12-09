@@ -52,6 +52,7 @@ const model = ref([
                 icon: 'pi pi-comments',
                 route: 'dialogs.index',
             },
+            { label: 'Problemy z questami', icon: 'pi pi-exclamation-triangle', route: 'quest-safety.index' },
             {
                 label: 'Sklepy',
                 icon: 'pi pi-shopping-cart',

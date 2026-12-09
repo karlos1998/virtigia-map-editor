@@ -182,6 +182,8 @@ class AiChangeSetService
         try {
             [$result, $beforeSnapshot, $afterSnapshot] = DB::connection($this->connectionName())->transaction(
                 function () use ($operations, $changeSet, $user, &$uploadedOutfits, &$uploadedMapCopyAssets): array {
+                    app(\App\Services\QuestSafety\WorldAuditInvalidator::class)->invalidate(DB::connection($this->connectionName()));
+
                     return $this->executeOperations($operations, $changeSet, $user, $uploadedOutfits, $uploadedMapCopyAssets);
                 },
             );
@@ -234,6 +236,7 @@ class AiChangeSetService
         $this->assertCreatedEntitiesHaveNoOutsideReferences($changeSet->result ?? []);
 
         DB::connection($this->connectionName())->transaction(function () use ($changeSet): void {
+            app(\App\Services\QuestSafety\WorldAuditInvalidator::class)->invalidate(DB::connection($this->connectionName()));
             $result = $changeSet->result ?? [];
             $before = $changeSet->before_snapshot ?? [];
 

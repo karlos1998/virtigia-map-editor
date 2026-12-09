@@ -26,6 +26,7 @@ class QuestController extends Controller
         return Inertia::render('Quest/Index', [
             'quests' => $this->questService->findAll(),
             'integritySummary' => $integrity->summary((new Quest)->getConnection(), true),
+            'safetySummary' => app(\App\Services\QuestSafety\QuestSafetyService::class)->summary((new Quest)->getConnection()),
         ]);
     }
 
@@ -53,6 +54,7 @@ class QuestController extends Controller
         return Inertia::render('Quest/Show', [
             'quest' => QuestResource::make($quest),
             'integrity' => fn (): array => $integrity->inspect($quest->getConnection(), questId: $quest->id),
+            'safety' => fn (): array => app(\App\Services\QuestSafety\QuestSafetyService::class)->inspect($quest->getConnection(), questId: $quest->id),
             'seasonalEvents' => $seasonalEventService->getAllForList(),
         ]);
     }

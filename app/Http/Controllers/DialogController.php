@@ -52,6 +52,7 @@ class DialogController extends Controller
         return Inertia::render('Dialog/Index', [
             'dialogs' => $this->dialogService->getAll(),
             'integritySummary' => $integrity->summary((new Dialog)->getConnection()),
+            'safetySummary' => app(\App\Services\QuestSafety\QuestSafetyService::class)->summary((new Dialog)->getConnection(), false),
         ]);
     }
 
@@ -148,6 +149,7 @@ class DialogController extends Controller
         return Inertia::render('Dialog/Show', [
             'dialog' => $dialog->only(['id', 'name']),
             'integrity' => fn (): array => $integrity->inspect($dialog->getConnection(), dialogId: $dialog->id),
+            'safety' => fn (): array => app(\App\Services\QuestSafety\QuestSafetyService::class)->inspect($dialog->getConnection(), dialogId: $dialog->id),
             'nodes' => DialogNodeResource::collection($dialog->nodes),
             'edges' => DialogEdgeResource::collection($dialog->edges),
             'npcs' => NpcResource::collection($dialog->npcs),
