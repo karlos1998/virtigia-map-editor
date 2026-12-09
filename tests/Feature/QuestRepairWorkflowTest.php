@@ -231,7 +231,7 @@ class QuestRepairWorkflowTest extends TestCase
         $draft->update(['status' => 'applied']);
         app(RepairApplyGuard::class)->completed($draft);
         $this->assertSame('applied', $plan->fresh()->status);
-        Queue::assertPushed(PlanQuestSafetyAudit::class, fn ($job) => $job->world === 'retro' && $job->force);
+        Queue::assertPushed(PlanQuestSafetyAudit::class, fn ($job) => $job->world === 'retro' && ! $job->force);
         $this->assertSame('new', DB::table('quest_safety_issues')->value('status'));
         $draft->update(['status' => 'reverted']);
         app(RepairApplyGuard::class)->reverted($draft);

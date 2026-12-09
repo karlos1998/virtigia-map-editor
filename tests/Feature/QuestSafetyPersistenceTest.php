@@ -184,7 +184,7 @@ class QuestSafetyPersistenceTest extends TestCase
         DB::table('maps')->where('id', 1)->update(['col' => '0100']);
         $this->assertSame(1, $service->plan('retro'));
         $drain();
-        $this->assertSame(2, DB::table('quest_audit_tasks')->where('kind', 'analyze')->count());
+        $this->assertSame(1, DB::table('quest_audit_tasks')->where('kind', 'analyze')->count());
     }
 
     public function test_requests_are_authorized_validated_and_use_the_session_world(): void

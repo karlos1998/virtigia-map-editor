@@ -189,3 +189,23 @@ chronią checkpointy i publikację raportu przed spóźnionym workerem. Ukończo
 nie są powtarzane. Limity rozmiaru/pamięci/czasu kończą analizę jawnym błędem lub
 wynikiem niepełnym. Dane zakończonych uruchomień są sprzątane po siedmiu dniach,
 z zachowaniem aktywnych odwołań i najnowszego gotowego snapshotu świata.
+
+Aktualizacja przyrostowa: harmonogram dialogów i questów działa co 30 minut.
+`quest-audits-supervisor` ma 10 procesów (min/max 10). Lekki job dla każdego
+questa wyznacza bieżący zakres zależności: dialogi, etapy, przedmioty i ich
+źródła/waluty, liczniki, NPC/blokady, mapy, teleporty, punkty odrodzenia i korytarze
+przejść. Korytarze zachowują alternatywne drogi oraz wyjścia jednokierunkowe.
+Ten sam zakres jest wejściem analizatora i podstawą hasha raportu. Nowe zależności
+są odkrywane ponownie, więc nie opieramy się wyłącznie na starym wykazie ID.
+Niezmieniony hash pozwala zachować raport bez ponownego wyszukiwania stanów.
+Przekroczenie budżetu wyznaczania zakresu stosuje konserwatywny pełny model dla
+danego questa i zapisuje niepewność, zamiast uznawać niepełny zakres za bezpieczny.
+
+Gotowy snapshot jest niezmienny. Trwający audyt może dokończyć raport historyczny
+po edycji świata; UI nie oznaczy go jako bieżący do czasu sprawdzenia zależności
+na nowym snapshotcie. Starszy worker nie nadpisze nowszego raportu ani kompletnych
+wyników niepełnym duplikatem tej samej wersji. Symulacje i zastosowanie napraw nadal
+wymagają aktualnej wersji świata. Deploy oraz automatyczne odświeżenie po naprawie
+nie wymuszają pełnego skanu. Zmiana wersji audytora wymaga jednorazowego przeliczenia;
+w tej wersji przechodzimy na model 4 z hashem zależności. Snapshot nadal jest
+budowany wspólnie dla świata; przyrostowo pomijana jest kosztowna analiza questów.

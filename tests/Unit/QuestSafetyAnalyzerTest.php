@@ -45,7 +45,9 @@ class QuestSafetyAnalyzerTest extends TestCase
 
     private function analyze(array $data, array $settings = []): array
     {
-        return (new QuestSafetyAnalyzer(new GridPathfinder))->analyze(new WorldSnapshot($data), 1, ['professions' => ['w'], 'max_seconds' => 5, ...$settings]);
+        $world = (new \App\Services\QuestSafety\QuestDependencies(new \App\Services\QuestSafety\MapCorridors))->scope(new WorldSnapshot([...$data, 'hash' => 'fixture']), 1)['world'];
+
+        return (new QuestSafetyAnalyzer(new GridPathfinder))->analyze($world, 1, ['professions' => ['w'], 'max_seconds' => 5, ...$settings]);
     }
 
     public function test_checkpoint_round_trip_resumes_the_search_and_issue_evaluation_without_changing_results(): void
@@ -336,7 +338,7 @@ class QuestSafetyAnalyzerTest extends TestCase
             $data['steps'][$id] = ['id' => $id, 'quest_id' => 11, 'visible_in_quest_list' => true];
         }
         $seed = ['step' => 43, 'position' => ['map_id' => 292, 'x' => 25, 'y' => 24]];
-        $audit = fn ($input) => (new QuestSafetyAnalyzer(new GridPathfinder))->analyze(new WorldSnapshot($input), 11, ['professions' => ['w'], 'goal_steps' => [44], 'max_seconds' => 5], [$seed]);
+        $audit = fn ($input) => (new QuestSafetyAnalyzer(new GridPathfinder))->analyze((new \App\Services\QuestSafety\QuestDependencies(new \App\Services\QuestSafety\MapCorridors))->scope(new WorldSnapshot([...$input, 'hash' => 'fixture']), 11)['world'], 11, ['professions' => ['w'], 'goal_steps' => [44], 'max_seconds' => 5], [$seed]);
         $fixed = $audit($data);
         $this->assertGreaterThan(0, $fixed['metrics']['finishing_states']);
         $this->assertNotContains('unrecoverable_death', array_column($fixed['issues'], 'code'), json_encode($fixed));

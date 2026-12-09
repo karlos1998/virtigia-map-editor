@@ -199,7 +199,7 @@ return [
 
     'defaults' => [
         'quest-audits-supervisor' => [
-            'connection' => 'quest-audits', 'queue' => ['quest-audits'], 'balance' => false, 'maxProcesses' => 1, 'memory' => 512, 'tries' => 1, 'timeout' => 60, 'maxJobs' => 25, 'maxTime' => 3600, 'sleep' => 1, 'nice' => 10,
+            'connection' => 'quest-audits', 'queue' => ['quest-audits'], 'balance' => false, 'minProcesses' => 10, 'maxProcesses' => 10, 'memory' => 512, 'tries' => 1, 'timeout' => 60, 'maxJobs' => 25, 'maxTime' => 3600, 'sleep' => 1, 'nice' => 10,
         ],
         'asset-manager-supervisor' => [
             'connection' => 'asset-manager',

@@ -367,4 +367,103 @@ class QuestAuditBatchesTest extends TestCase
         $this->assertSame($hash, DB::table('quest_safety_state')->value('source_hash'));
         $this->assertFalse((bool) DB::table('quest_safety_state')->value('is_dirty'));
     }
+
+    private function addIndependentQuest(): void
+    {
+        DB::table('quests')->insert(['id' => 2, 'name' => 'Niezależne zadanie']);
+        foreach (DB::table('quest_steps')->where('quest_id', 1)->get() as $row) {
+            DB::table('quest_steps')->insert([...(array) $row, 'id' => $row->id + 100, 'quest_id' => 2]);
+        }
+        DB::table('dialogs')->insert(['id' => 2, 'name' => 'Drugi NPC']);
+        foreach (DB::table('dialog_nodes')->where('source_dialog_id', 1)->get() as $row) {
+            $values = (array) $row;
+            foreach (['action_data', 'additional_actions'] as $field) {
+                $values[$field] = str_replace(['"value":10', '"value":20', '[100]'], ['"value":110', '"value":120', '[200]'], $values[$field] ?? 'null');
+            }
+            DB::table('dialog_nodes')->insert([...$values, 'id' => $row->id + 1000, 'source_dialog_id' => 2]);
+        }
+        foreach (DB::table('dialog_node_options')->where('node_id', '<', 1000)->get() as $row) {
+            DB::table('dialog_node_options')->insert([...(array) $row, 'id' => $row->id + 1000, 'node_id' => $row->node_id + 1000, 'rules' => str_replace(['q-1', 's-10', 's-20', '[100]'], ['q-2', 's-110', 's-120', '[200]'], $row->rules ?? 'null')]);
+        }
+        foreach (DB::table('dialog_edges')->where('source_dialog_id', 1)->get() as $row) {
+            DB::table('dialog_edges')->insert([...(array) $row, 'id' => $row->id + 1000, 'source_dialog_id' => 2, 'source_node_id' => $row->source_node_id === null ? null : $row->source_node_id + 1000, 'target_node_id' => $row->target_node_id + 1000, 'source_option_id' => $row->source_option_id === null ? null : $row->source_option_id + 1000, 'rules' => str_replace(['q-1', 's-10', 's-20'], ['q-2', 's-110', 's-120'], $row->rules ?? 'null')]);
+        }
+        DB::table('base_npcs')->insert([...(array) DB::table('base_npcs')->first(), 'id' => 2, 'name' => 'Drugi']);
+        DB::table('npcs')->insert([...(array) DB::table('npcs')->first(), 'id' => 2, 'base_npc_id' => 2, 'dialog_id' => 2]);
+        DB::table('npc_locations')->insert(['id' => 2, 'npc_id' => 2, 'map_id' => 5, 'x' => 1, 'y' => 1]);
+        DB::table('respawn_points')->insert(['id' => 2, 'map_id' => 5, 'x' => 0, 'y' => 1]);
+        DB::table('maps')->where('id', 5)->update(['respawn_point_id' => 2]);
+        DB::table('base_items')->insert([...(array) DB::table('base_items')->first(), 'id' => 200, 'name' => 'Drugi składnik']);
+    }
+
+    public function test_incremental_planner_only_analyzes_affected_quests_and_rebases_unchanged_reports(): void
+    {
+        $this->addIndependentQuest();
+        $service = app(AuditBatches::class);
+        $service->startAudit('retro');
+        $this->drain();
+        $this->assertDatabaseCount('quest_safety_reports', 2);
+        $cases = [
+            ['maps', 50, ['col' => '0100'], []],
+            ['dialog_node_options', 4, ['label' => 'Zmiana pierwszego dialogu'], [1]],
+            ['maps', 5, ['col' => '0100'], [2]],
+            ['base_npcs', 2, ['name' => 'Nowa nazwa drugiego NPC'], [2]],
+            ['base_items', 200, ['category' => 'neutral'], [2]],
+        ];
+        foreach ($cases as [$table, $id, $values, $expected]) {
+            DB::table($table)->where('id', $id)->update($values);
+            $run = $service->startAudit('retro');
+            $this->drain();
+            $this->assertSame('completed', $service->progress($run->id)['status']);
+            $actual = DB::table('quest_audit_tasks')->where('batch_id', $run->id)->where('kind', 'analyze')->get()->map(fn ($task) => json_decode($task->context, true)['quest_id'])->sort()->values()->all();
+            $this->assertSame($expected, $actual, $table.':'.$id);
+            $this->assertSame([DB::table('quest_safety_state')->value('source_hash')], DB::table('quest_safety_reports')->pluck('source_hash')->unique()->values()->all());
+        }
+        $run = $service->startAudit('retro');
+        $this->drain();
+        $this->assertSame(0, DB::table('quest_audit_tasks')->where('batch_id', $run->id)->where('kind', 'analyze')->count());
+    }
+
+    public function test_unrelated_edit_does_not_cancel_in_flight_analysis_and_next_scan_reuses_result(): void
+    {
+        $service = app(AuditBatches::class);
+        $run = $service->startAudit('retro');
+        for ($i = 0; $i < 300; $i++) {
+            $next = DB::table('quest_audit_tasks')->where('status', 'queued')->orderBy('id')->first();
+            $this->assertNotNull($next);
+            if ($next->kind === 'analyze') {
+                break;
+            }
+            $service->process($next->id, $next->token);
+        }
+        DB::table('maps')->where('id', 50)->update(['col' => '0100']);
+        $this->drain();
+        $this->assertSame('completed', $service->progress($run->id)['status']);
+        $this->assertDatabaseCount('quest_safety_reports', 1);
+        $next = $service->startAudit('retro');
+        $this->drain();
+        $this->assertSame(0, DB::table('quest_audit_tasks')->where('batch_id', $next->id)->where('kind', 'analyze')->count());
+    }
+
+    public function test_late_old_report_and_duplicate_partial_result_cannot_overwrite_newer_or_complete_report(): void
+    {
+        $batches = app(AuditBatches::class);
+        $batches->startAudit('retro');
+        $this->drain();
+        $old = DB::table('quest_safety_reports')->first();
+        $oldReport = json_decode($old->report, true, flags: JSON_THROW_ON_ERROR);
+        $provenanceKeys = array_flip(['dependency_hash', 'dependencies', 'source_sequence', 'world_epoch']);
+        DB::table('maps')->where('id', 50)->update(['col' => '0100']);
+        $batches->startAudit('retro');
+        $this->drain();
+        $current = DB::table('quest_safety_reports')->first();
+        $service = app(\App\Services\QuestSafety\QuestSafetyService::class);
+        $this->assertTrue($service->persist(DB::connection(), 1, $old->source_hash, $old->config_hash, [1], $oldReport, array_intersect_key($oldReport, $provenanceKeys)));
+        $this->assertSame($current->source_hash, DB::table('quest_safety_reports')->value('source_hash'));
+        $report = json_decode($current->report, true, flags: JSON_THROW_ON_ERROR);
+        $provenance = array_intersect_key($report, $provenanceKeys);
+        $service->persist(DB::connection(), 1, $current->source_hash, $current->config_hash, [1], [...$report, 'complete' => true], $provenance);
+        $service->persist(DB::connection(), 1, $current->source_hash, $current->config_hash, [1], [...$report, 'complete' => false], $provenance);
+        $this->assertTrue(json_decode(DB::table('quest_safety_reports')->value('report'), true)['complete']);
+    }
 }

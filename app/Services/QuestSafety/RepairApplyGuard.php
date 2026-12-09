@@ -42,7 +42,7 @@ class RepairApplyGuard
         }
         $plan->update(['status' => 'applied']);
         DB::table('quest_repair_plan_events')->insert(['plan_id' => $plan->id, 'revision' => $plan->revision, 'user_id' => $changeSet->user_id, 'event' => 'applied', 'payload' => json_encode(['change_set_id' => $changeSet->id], JSON_THROW_ON_ERROR), 'created_at' => now()]);
-        PlanQuestSafetyAudit::dispatch($plan->world, null, true);
+        PlanQuestSafetyAudit::dispatch($plan->world);
     }
 
     public function reverted(AiChangeSet $changeSet): void
@@ -56,6 +56,6 @@ class RepairApplyGuard
         }
         $plan->update(['status' => 'reverted']);
         DB::table('quest_repair_plan_events')->insert(['plan_id' => $plan->id, 'revision' => $plan->revision, 'user_id' => $changeSet->user_id, 'event' => 'reverted', 'payload' => json_encode(['change_set_id' => $changeSet->id], JSON_THROW_ON_ERROR), 'created_at' => now()]);
-        PlanQuestSafetyAudit::dispatch($plan->world, null, true);
+        PlanQuestSafetyAudit::dispatch($plan->world);
     }
 }

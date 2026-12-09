@@ -67,12 +67,47 @@ class QuestSafetyService
         return $report;
     }
 
-    public function persist(Connection $connection, int $questId, string $hash, string $config, array $dialogs, array $report): bool
+    public function reuse(Connection $connection, int $questId, string $hash, string $config, array $provenance): bool
     {
-        return $connection->transaction(function () use ($connection, $questId, $hash, $config, $dialogs, $report): bool {
+        return $connection->transaction(function () use ($connection, $questId, $hash, $config, $provenance): bool {
             $current = $connection->table('quest_safety_state')->where('id', 1)->lockForUpdate()->first();
-            if ($current === null || $current->is_dirty || $current->source_hash !== $hash || $current->config_hash !== $config || (int) $current->analyzer_version !== QuestSafetyAnalyzer::VERSION || ! $connection->table('quests')->where('id', $questId)->exists()) {
+            $old = $connection->table('quest_safety_reports')->where('quest_id', $questId)->lockForUpdate()->first();
+            if ($current === null || $current->world_epoch !== $provenance['world_epoch'] || $old === null || $old->config_hash !== $config || (int) $old->analyzer_version !== QuestSafetyAnalyzer::VERSION || $old->status === 'failed') {
                 return false;
+            }
+            $report = json_decode($old->report, true, flags: JSON_THROW_ON_ERROR);
+            if (($report['dependency_hash'] ?? null) !== $provenance['dependency_hash'] || ($report['world_epoch'] ?? null) !== $provenance['world_epoch']) {
+                return false;
+            }
+            if (($report['source_sequence'] ?? -1) <= $provenance['source_sequence']) {
+                $connection->table('quest_safety_reports')->where('quest_id', $questId)->update(['source_hash' => $hash, 'report' => json_encode([...$report, ...$provenance], JSON_THROW_ON_ERROR)]);
+            }
+
+            return true;
+        }, 3);
+    }
+
+    public function persist(Connection $connection, int $questId, string $hash, string $config, array $dialogs, array $report, array $provenance = []): bool
+    {
+        return $connection->transaction(function () use ($connection, $questId, $hash, $config, $dialogs, $report, $provenance): bool {
+            $current = $connection->table('quest_safety_state')->where('id', 1)->lockForUpdate()->first();
+            if ($current === null || $current->config_hash !== $config || (int) $current->analyzer_version !== QuestSafetyAnalyzer::VERSION || ! $connection->table('quests')->where('id', $questId)->exists()) {
+                return false;
+            }
+            if ($provenance === []) {
+                if ($current->is_dirty || $current->source_hash !== $hash) {
+                    return false;
+                }
+            } else {
+                if ($current->world_epoch !== $provenance['world_epoch']) {
+                    return false;
+                }
+                $old = $connection->table('quest_safety_reports')->where('quest_id', $questId)->lockForUpdate()->first();
+                $previous = $old ? json_decode($old->report, true, flags: JSON_THROW_ON_ERROR) : [];
+                if (($previous['world_epoch'] ?? null) === $provenance['world_epoch'] && (($previous['source_sequence'] ?? -1) > $provenance['source_sequence'] || (($previous['source_sequence'] ?? -1) === $provenance['source_sequence'] && ($previous['dependency_hash'] ?? null) === $provenance['dependency_hash'] && ($previous['complete'] ?? false) && ! ($report['complete'] ?? false)))) {
+                    return true;
+                }
+                $report = [...$report, ...$provenance];
             }
             $connection->table('quest_safety_reports')->updateOrInsert(['quest_id' => $questId], ['source_hash' => $hash, 'config_hash' => $config, 'analyzer_version' => QuestSafetyAnalyzer::VERSION, 'status' => $report['status'], 'dialog_ids' => json_encode($dialogs, JSON_THROW_ON_ERROR), 'report' => json_encode($report, JSON_THROW_ON_ERROR), 'checked_at' => now()]);
             $present = [];
@@ -101,7 +136,7 @@ class QuestSafetyService
             }
 
             return true;
-        });
+        }, 3);
     }
 
     public function inspect(Connection $connection, ?int $questId = null, ?int $dialogId = null, ?string $world = null): array

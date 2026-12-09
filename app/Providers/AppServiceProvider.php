@@ -19,6 +19,7 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->singleton('asset-url', fn (): AssetUrlGenerator => new AssetUrlGenerator);
         $this->app->scoped(\App\Services\QuestSafety\WorldAuditInvalidator::class);
+        $this->app->singleton(\App\Services\QuestSafety\SnapshotRepository::class);
         $this->app->bind(\Laravel\Mcp\Server\Methods\CallTool::class, \App\Services\Mcp\TrackedCallTool::class);
     }
 

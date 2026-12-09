@@ -28,6 +28,8 @@ class WorldSnapshot
 
     private array $geometryCache = [];
 
+    private array $geometryHashes = [];
+
     public function __construct(array $data, private readonly ?\Closure $geometry = null)
     {
         foreach ($data['nodes'] as &$node) {
@@ -138,5 +140,10 @@ class WorldSnapshot
     public function withData(array $data): self
     {
         return new self($data, $this->geometry);
+    }
+
+    public function geometryHash(int $id): string
+    {
+        return $this->geometryHashes[$id] ??= hash('sha256', $this->map($id)['collision'] ?? 'missing');
     }
 }

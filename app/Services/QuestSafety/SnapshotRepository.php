@@ -8,6 +8,8 @@ use Illuminate\Validation\ValidationException;
 
 class SnapshotRepository
 {
+    private ?array $cachedWorld = null;
+
     public function __construct(private readonly WorldLoader $loader) {}
 
     public function initialize(Connection $connection): array
@@ -102,6 +104,9 @@ class SnapshotRepository
 
     public function world(string $id): WorldSnapshot
     {
+        if (($this->cachedWorld['id'] ?? null) === $id) {
+            return $this->cachedWorld['world'];
+        }
         $snapshot = DB::table('quest_audit_batches')->where('id', $id)->where('status', 'ready')->first();
         if ($snapshot === null) {
             throw ValidationException::withMessages(['snapshot' => 'Snapshot nie jest kompletny.']);
@@ -126,7 +131,7 @@ class SnapshotRepository
             }
         }
 
-        return $this->loader->normalize($tables, $context['missing'], $context['connection'], $snapshot->source_hash, function (int $map) use ($mapParts): ?string {
+        $world = $this->loader->normalize($tables, $context['missing'], $context['connection'], $snapshot->source_hash, function (int $map) use ($mapParts): ?string {
             if (! isset($mapParts[$map])) {
                 return null;
             }
@@ -142,6 +147,9 @@ class SnapshotRepository
 
             return null;
         });
+        $this->cachedWorld = ['id' => $id, 'world' => $world];
+
+        return $world;
     }
 
     public function write(string $batch, string $key, mixed $data): void
