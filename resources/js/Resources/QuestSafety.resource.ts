@@ -12,4 +12,4 @@ export interface SafetyIssue {
     history?: {from_status:string|null;to_status:string;note:string|null;user_id:number|null;created_at:string}[];
 }
 export interface SafetyReport {quest_id:number;checked_at:string;fresh:boolean;report:{status:string;complete:boolean;version:number;uncertainty:string[];metrics:Record<string,number>;maps?:Record<number,SafetyMap>;model?:unknown;limits?:unknown}}
-export interface QuestSafety {available:boolean;state:unknown;reports:SafetyReport[];issues:SafetyIssue[]}
+export interface QuestSafety {available:boolean;state:unknown;reports:SafetyReport[];issues:SafetyIssue[];batches?:import('./QuestAuditBatch.resource').QuestAuditBatch[]}

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Postęp audytów — fixture</title></head>
+<body style="background:#f8fafc;color:#1f2937"><div id="app"></div>
+<script type="module">
+import {createApp,h} from 'vue';
+import PrimeVue from 'primevue/config';
+import Aura from '@primevue/themes/aura';
+import Progress from '/resources/js/Components/QuestAuditProgress.vue';
+import '/resources/js/assets/styles.scss';
+import '/resources/js/assets/tailwind.css';
+window.Ziggy={url:location.origin,defaults:{},routes:{'quest-audit-batches.progress':{uri:'fixture/audits/{batch}',methods:['GET']},'quest-audit-batches.resume':{uri:'fixture/audits/{batch}/resume',methods:['POST']}}};
+const task=(id,task_key,status,cursor={},error=null)=>({id,task_key,status,cursor,error,attempts:1});
+const snapshot={id:'snapshot-fixture',kind:'snapshot',status:'failed',done:12,total:25,failed:1,error:null,snapshot_id:null,tasks:[task(1,'read:maps','completed',{rows:220}),task(2,'read:dialog_nodes','failed',{rows:4300},'Przerwano workera. Można wznowić od zapisanej strony.'),task(3,'verify:dialog_nodes','blocked')]};
+const batches=[{id:'audit-fixture',kind:'audit',status:'waiting_snapshot',done:0,total:1,failed:0,error:null,snapshot_id:snapshot.id,snapshot,tasks:[task(4,'prepare','blocked')]},{id:'repair-fixture',kind:'repair',status:'analyzing',done:3,total:8,failed:0,error:null,snapshot_id:null,tasks:[task(5,'before:161','completed'),task(6,'after:161','running',{processed_states:500,queued_states:870}),task(7,'compare:161','blocked')]}];
+const nativeFetch=window.fetch;
+window.fetch=(input,init)=>String(input).includes('/fixture/audits/')?Promise.resolve(new Response(JSON.stringify(batches.find(run=>String(input).endsWith(run.id))),{headers:{'Content-Type':'application/json'}})):nativeFetch(input,init);
+createApp({render:()=>h('main',{class:'p-6 mx-auto max-w-5xl'},[h('p',{class:'mb-4'},'Izolowany podgląd komponentu. Brak połączenia z bazą świata.'),h(Progress,{batches})])}).use(PrimeVue,{theme:{preset:Aura,options:{darkModeSelector:'.app-dark'}}}).mount('#app');
+</script></body></html>

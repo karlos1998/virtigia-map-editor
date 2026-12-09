@@ -26,7 +26,9 @@ class WorldSnapshot
 
     public readonly array $data;
 
-    public function __construct(array $data)
+    private array $geometryCache = [];
+
+    public function __construct(array $data, private readonly ?\Closure $geometry = null)
     {
         foreach ($data['nodes'] as &$node) {
             $node['additional_actions'] = (array) ($node['additional_actions'] ?? []);
@@ -115,5 +117,26 @@ class WorldSnapshot
         }
 
         return array_keys($ids);
+    }
+
+    public function map(int $id): array
+    {
+        $map = $this->data['maps'][$id] ?? [];
+        if ($this->geometry === null || isset($map['collision'])) {
+            return $map;
+        }
+        if (! isset($this->geometryCache[$id])) {
+            if (count($this->geometryCache) >= 16) {
+                unset($this->geometryCache[array_key_first($this->geometryCache)]);
+            }
+            $this->geometryCache[$id] = [...$map, 'collision' => ($this->geometry)($id)];
+        }
+
+        return $this->geometryCache[$id];
+    }
+
+    public function withData(array $data): self
+    {
+        return new self($data, $this->geometry);
     }
 }

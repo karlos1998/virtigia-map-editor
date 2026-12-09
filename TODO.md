@@ -169,3 +169,23 @@ profile profesji, obie gałęzie minigry, timeout śmierci, wycofana edycja,
 deduplikacja, historia, nieaktualny worker i niepełny skan. Dalsze rozszerzenia
 kontraktu wymagają własnych fixture, szczególnie cyklu życia instancji,
 uprawnień depozytu wielu postaci i osobistych nagród walk grupowych.
+
+### Trwałe partie audytów i symulacji (2026-12-09)
+
+Wdrożona kolejka `quest-audits` zapisuje uruchomienia, zadania, strony snapshotu
+i checkpointy w centralnej bazie. Snapshot czyta tabele stronami, osobne zadania
+weryfikują odczyt, a końcowy etap publikuje manifest. Licznik zmian i identyfikator
+bazy świata unieważniają nieaktualny odczyt. Triggery obejmują INSERT/UPDATE/DELETE
+w istniejących tabelach świata, także poza ORM. Zewnętrzny TRUNCATE, zmiana schematu
+lub odtworzenie całej bazy wymagają operacyjnego unieważnienia snapshotów; sama
+statyczna analiza nie zastępuje kontroli takich operacji administracyjnych.
+
+Każdy quest ma osobne zadanie; wyszukiwanie stanów i próby przestrzenne zapisują
+checkpointy między porcjami. Symulacja naprawy tworzy oddzielne zadania przed/po
+i porównanie dla każdego powiązanego questa, bez dawnego limitu czterech questów.
+W UI są postęp X/Y, kursory odczytu/analizy, błędy i ręczne wznowienie. Scheduler
+co minutę odzyskuje wygasłe zadania i utracone wysyłki do Redis. Token oraz dzierżawa
+chronią checkpointy i publikację raportu przed spóźnionym workerem. Ukończone etapy
+nie są powtarzane. Limity rozmiaru/pamięci/czasu kończą analizę jawnym błędem lub
+wynikiem niepełnym. Dane zakończonych uruchomień są sprzątane po siedmiu dniach,
+z zachowaniem aktywnych odwołań i najnowszego gotowego snapshotu świata.

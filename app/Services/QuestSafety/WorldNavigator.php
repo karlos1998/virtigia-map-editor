@@ -26,7 +26,7 @@ class WorldNavigator
             return $this->blockers[$mapId];
         }
         $blocked = [];
-        $map = $this->world->data['maps'][$mapId] ?? [];
+        $map = $this->world->map($mapId);
         foreach ($this->world->npcsByMap[$mapId] ?? [] as $npc) {
             if (($npc['base']['type'] ?? null) === null) {
                 $this->unknown['npc_type'] = true;
@@ -44,7 +44,7 @@ class WorldNavigator
     public function region(array $point): ?string
     {
         $mapId = $point['map_id'];
-        $map = $this->world->data['maps'][$mapId] ?? [];
+        $map = $this->world->map($mapId);
         if ($point['x'] < 0 || $point['y'] < 0 || $point['x'] >= ($map['width'] ?? 0) || $point['y'] >= ($map['height'] ?? 0)) {
             $this->unknown['invalid_coordinates:'.$mapId] = true;
 
@@ -191,7 +191,7 @@ class WorldNavigator
             return ['status' => 'different_maps', 'path' => []];
         }
 
-        return $this->paths->find($this->world->data['maps'][$start['map_id']] ?? [], $start, $goal, $this->blockers($start['map_id']), $radius);
+        return $this->paths->find($this->world->map($start['map_id']), $start, $goal, $this->blockers($start['map_id']), $radius);
     }
 
     public function representative(string $region): array
@@ -201,7 +201,7 @@ class WorldNavigator
 
     public function seed(array $location): ?array
     {
-        $map = $this->world->data['maps'][$location['map_id']] ?? [];
+        $map = $this->world->map($location['map_id']);
         for ($dy = -1; $dy <= 1; $dy++) {
             for ($dx = -1; $dx <= 1; $dx++) {
                 $point = ['map_id' => $location['map_id'], 'x' => $location['x'] + $dx, 'y' => $location['y'] + $dy];

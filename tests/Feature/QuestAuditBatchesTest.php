@@ -1,0 +1,370 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\WorldTemplate;
+use App\Services\QuestSafety\AuditBatches;
+use App\Services\QuestSafety\WorldLoader;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Schema;
+use Tests\TestCase;
+
+class QuestAuditBatchesTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Queue::fake();
+        config(['quest_safety.snapshot_page_rows.default' => 2, 'quest_safety.slice_states' => 2]);
+        WorldTemplate::query()->where('slug', 'retro')->update(['connection_name' => config('database.default')]);
+        $world = require __DIR__.'/../Fixtures/quest-repair-world.php';
+        $rows = array_fill_keys(WorldLoader::TABLES, []);
+        $rows['quests'] = array_values($world['quests']);
+        $rows['quest_steps'] = array_values($world['steps']);
+        $rows['dialogs'] = [['id' => 1, 'name' => 'Alchemik']];
+        foreach ($world['nodes'] as $node) {
+            foreach ($node['options'] as $option) {
+                $rows['dialog_node_options'][] = [...$option, 'node_id' => $node['id'], 'cooldown' => null];
+            }
+            unset($node['options']);
+            $node['source_dialog_id'] = $node['dialog_id'];
+            unset($node['dialog_id']);
+            $rows['dialog_nodes'][] = [...$node, 'position' => ['x' => 0, 'y' => 0], 'shop_id' => null, 'hotel_id' => null];
+        }
+        foreach ($world['edges'] as $edge) {
+            $rows['dialog_edges'][] = [...$edge, 'source_dialog_id' => 1];
+        }
+        foreach ($world['npcs'] as $npc) {
+            $rows['base_npcs'][] = ['id' => $npc['base_npc_id'], ...$npc['base']];
+            foreach ($npc['locations'] as $location) {
+                $rows['npc_locations'][] = [...$location, 'npc_id' => $npc['id']];
+            }
+            unset($npc['locations'],$npc['base']);
+            $rows['npcs'][] = [...$npc, 'enabled' => true];
+        }
+        foreach ($world['maps'] as $map) {
+            $rows['maps'][] = ['id' => $map['id'], 'name' => $map['name'], 'x' => $map['width'], 'y' => $map['height'], 'col' => $map['collision'], 'respawn_point_id' => $map['respawn_point_id'], 'is_internal' => false, 'is_teleport_locked' => false];
+        }
+        foreach ([5, 50] as $id) {
+            $rows['maps'][] = ['id' => $id, 'name' => 'Dodatkowa mapa', 'x' => 2, 'y' => 2, 'col' => '0000', 'respawn_point_id' => 1, 'is_internal' => false, 'is_teleport_locked' => false];
+        }
+        foreach ($world['items'] as $item) {
+            $rows['base_items'][] = [...$item, 'deleted_at' => null];
+        }
+        foreach ($world['respawns'] as $id => $respawn) {
+            $rows['respawn_points'][] = ['id' => $id, ...$respawn];
+        }
+        $rows['base_npc_mob_species'] = [['base_npc_id' => 1, 'mob_species_id' => 1], ['base_npc_id' => 1, 'mob_species_id' => 2], ['base_npc_id' => 1, 'mob_species_id' => 3]];
+        foreach ($rows as $table => $records) {
+            $keys = [];
+            foreach ($records as $record) {
+                $keys = [...$keys, ...array_keys($record)];
+            }
+            $keys = array_values(array_unique($keys));
+            Schema::create($table, function (Blueprint $t) use ($keys, $table): void {
+                if ($table !== 'base_npc_mob_species') {
+                    $t->id();
+                }
+                foreach ($keys as $key) {
+                    if ($key === 'id') {
+                        continue;
+                    }
+                    $sample = str_ends_with($key, '_id') ? 0 : null;
+                    foreach (['x', 'y'] as $integer) {
+                        if ($integer === $key) {
+                            $sample = 0;
+                        }
+                    }
+                    if ($sample === 0) {
+                        $t->unsignedBigInteger($key)->nullable();
+                    } else {
+                        $t->text($key)->nullable();
+                    }
+                }
+                $t->timestamps();
+            });
+            foreach ($records as $record) {
+                foreach ($record as &$value) {
+                    if (is_array($value)) {
+                        $value = json_encode($value, JSON_THROW_ON_ERROR);
+                    } elseif (is_bool($value)) {
+                        $value = $value ? 1 : 0;
+                    }
+                }
+                unset($value);
+                DB::table($table)->insert($record);
+            }
+        }
+        (require database_path('migrations/remote/2026_12_09_164418_create_quest_safety_audit_tables.php'))->up();
+        (require database_path('migrations/remote/2026_12_09_192656_add_quest_safety_change_sequence.php'))->up();
+    }
+
+    protected function tearDown(): void
+    {
+        (require database_path('migrations/remote/2026_12_09_192656_add_quest_safety_change_sequence.php'))->down();
+        (require database_path('migrations/remote/2026_12_09_164418_create_quest_safety_audit_tables.php'))->down();
+        foreach (array_reverse(WorldLoader::TABLES) as $table) {
+            Schema::dropIfExists($table);
+        }
+        parent::tearDown();
+    }
+
+    private function drain(int $limit = 1500): void
+    {
+        $service = app(AuditBatches::class);
+        for ($i = 0; $i < $limit; $i++) {
+            $next = DB::table('quest_audit_tasks')->where('status', 'queued')->orderBy('id')->first();
+            if ($next === null) {
+                $service->recover();
+                $next = DB::table('quest_audit_tasks')->where('status', 'queued')->orderBy('id')->first();
+                if ($next === null) {
+                    break;
+                }
+            }
+            $service->process($next->id, $next->token);
+        }
+        $this->assertLessThan($limit, $i, 'Pipeline did not settle.');
+    }
+
+    public function test_paged_snapshot_verification_lazy_geometry_and_resumable_audit_complete_with_exact_progress(): void
+    {
+        $service = app(AuditBatches::class);
+        $run = $service->startAudit('retro', null, true);
+        $this->drain();
+        $progress = $service->progress($run->id);
+        $this->assertSame('completed', $progress['status'], json_encode($progress));
+        $this->assertSame($progress['total'], $progress['done']);
+        $snapshot = DB::table('quest_audit_batches')->where('kind', 'snapshot')->first();
+        $this->assertSame('ready', $snapshot->status);
+        $this->assertSame(2, DB::table('quest_audit_parts')->where('batch_id', $snapshot->id)->where('part_key', 'table:maps')->count());
+        $this->assertSame(2, DB::table('quest_audit_parts')->where('batch_id', $snapshot->id)->where('part_key', 'table:base_npc_mob_species')->count());
+        $world = app(WorldLoader::class)->load(DB::connection());
+        $this->assertNull($world->data['maps'][1]['collision']);
+        $this->assertSame('000000000', $world->map(1)['collision']);
+        $this->assertSame('0000', $world->map(50)['collision']);
+        $this->assertDatabaseCount('quest_safety_reports', 1);
+        $this->assertSame(0, DB::table('quest_audit_parts')->where('part_key', 'like', 'checkpoint:%')->count());
+        $this->assertNotContains('failed', DB::table('quest_audit_tasks')->pluck('status')->all());
+    }
+
+    public function test_raw_sql_edit_invalidates_a_partially_captured_snapshot_and_a_new_run_can_recover(): void
+    {
+        $service = app(AuditBatches::class);
+        $run = $service->startAudit('retro', null, true);
+        $prepare = DB::table('quest_audit_tasks')->where('task_key', 'prepare')->first();
+        $service->process($prepare->id, $prepare->token);
+        $snapshot = DB::table('quest_audit_batches')->where('kind', 'snapshot')->first();
+        $page = DB::table('quest_audit_tasks')->where('batch_id', $snapshot->id)->where('task_key', 'read:maps')->first();
+        $service->process($page->id, $page->token);
+        DB::table('maps')->where('id', 50)->update(['col' => '0010']);
+        $this->assertGreaterThan(0, (int) DB::table('quest_safety_state')->value('change_sequence'));
+        $this->drain();
+        $service->advance($run->id);
+        $this->assertSame('stale', DB::table('quest_audit_batches')->where('id', $snapshot->id)->value('status'));
+        $this->assertDatabaseCount('quest_safety_reports', 0);
+        $next = $service->startAudit('retro', null, true);
+        $this->drain();
+        $this->assertSame('completed', $service->progress($next->id)['status']);
+        $this->assertSame('0010', app(WorldLoader::class)->load(DB::connection())->map(50)['collision']);
+    }
+
+    public function test_expired_worker_and_lost_dispatch_resume_without_repeating_committed_pages_or_accepting_old_tokens(): void
+    {
+        $service = app(AuditBatches::class);
+        $run = $service->startAudit('retro', null, true);
+        $prepare = DB::table('quest_audit_tasks')->where('task_key', 'prepare')->first();
+        $service->process($prepare->id, $prepare->token);
+        $task = DB::table('quest_audit_tasks')->where('task_key', 'read:maps')->first();
+        $service->process($task->id, $task->token);
+        $queued = DB::table('quest_audit_tasks')->find($task->id);
+        $oldToken = $queued->token;
+        DB::table('quest_audit_tasks')->where('id', $task->id)->update(['status' => 'running', 'lease_until' => now()->subSecond(), 'attempts' => 1]);
+        $service->recover();
+        $resumed = DB::table('quest_audit_tasks')->find($task->id);
+        $this->assertNotSame($oldToken, $resumed->token);
+        $parts = DB::table('quest_audit_parts')->where('part_key', 'table:maps')->count();
+        $service->process($task->id, $oldToken);
+        $this->assertSame($parts, DB::table('quest_audit_parts')->where('part_key', 'table:maps')->count());
+        DB::table('quest_audit_tasks')->where('id', $task->id)->update(['dispatched_at' => now()->subMinutes(6)]);
+        $service->recover();
+        $this->drain();
+        $this->assertSame('completed', $service->progress($run->id)['status']);
+        $this->assertSame(2, DB::table('quest_audit_parts')->where('part_key', 'table:maps')->count());
+    }
+
+    public function test_snapshot_hash_changes_for_same_count_and_timestamp_edits_and_duplicates_reuse_active_batch(): void
+    {
+        $service = app(AuditBatches::class);
+        $run = $service->startAudit('retro', null, true);
+        $this->assertSame($run->id, $service->startAudit('retro', null, true)->id);
+        $this->drain();
+        $before = DB::table('quest_safety_state')->value('source_hash');
+        DB::table('maps')->where('id', 50)->update(['col' => '0100']);
+        $service->startAudit('retro', null, true);
+        $this->drain();
+        $this->assertNotSame($before, DB::table('quest_safety_state')->value('source_hash'));
+    }
+
+    public function test_failed_work_can_be_retried_manually_and_worker_timeout_is_below_lease_and_redis_retry(): void
+    {
+        $service = app(AuditBatches::class);
+        $run = $service->startAudit('retro', null, true);
+        $task = DB::table('quest_audit_tasks')->first();
+        $service->fail($task->id, $task->token, 'Błąd do naprawy', false);
+        $this->assertSame('failed', $service->progress($run->id)['status']);
+        $service->resume($run->id, true);
+        $this->drain();
+        $this->assertSame('completed', $service->progress($run->id)['status']);
+        $job = new \App\Jobs\ProcessQuestAuditTask(1, 'token');
+        $this->assertLessThan(75, $job->timeout);
+        $this->assertGreaterThan(75, config('queue.connections.quest-audits.retry_after'));
+    }
+
+    public function test_real_repair_draft_uses_separate_before_after_tasks_and_applies_through_guarded_mcp_path(): void
+    {
+        $service = app(AuditBatches::class);
+        $service->startAudit('retro', null, true);
+        $this->drain();
+        $issue = DB::table('quest_safety_issues')->where('code', 'unrecoverable_interruption')->first();
+        $this->assertNotNull($issue, json_encode(DB::table('quest_safety_reports')->get()));
+        $user = \App\Models\User::factory()->create(['roles' => ['admin'], 'permissions' => ['world.write']]);
+        $workflow = app(\App\Services\QuestSafety\RepairWorkflow::class);
+        $plan = $workflow->create($user, 'retro', $issue->id);
+        $plan = $workflow->requestSimulation($user, $plan, $plan->revision, ['atomic-exchange']);
+        $workflow->simulate($plan->id, $plan->revision);
+        $repair = DB::table('quest_audit_batches')->where('kind', 'repair')->first();
+        $this->drain();
+        $plan->refresh();
+        $this->assertSame('review', $plan->status, json_encode($service->progress($repair->id)));
+        $this->assertTrue($plan->simulation['ready']);
+        $keys = DB::table('quest_audit_tasks')->where('batch_id', $repair->id)->pluck('task_key')->all();
+        $this->assertContains('before:1', $keys);
+        $this->assertContains('after:1', $keys);
+        $this->assertSame([], $plan->simulation['unchecked_quest_ids']);
+        $plan = $workflow->approve($user, $plan, $plan->revision, true, 'Sprawdzono wariant.');
+        $workflow->apply($user, $plan, $plan->revision);
+        $this->assertSame('applied', $plan->fresh()->status);
+        $source = json_decode(DB::table('dialog_node_options')->where('id', 4)->value('rules'), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertFalse($source['items']['consume']);
+        $this->assertTrue((bool) DB::table('quest_safety_state')->value('is_dirty'));
+    }
+
+    public function test_repair_includes_all_shared_quests_beyond_the_previous_four_quest_limit(): void
+    {
+        foreach (range(2, 6) as $quest) {
+            DB::table('quests')->insert(['id' => $quest, 'name' => 'Współdzielony '.$quest]);
+            DB::table('quest_steps')->insert(['id' => 100 + $quest, 'quest_id' => $quest, 'visible_in_quest_list' => 0]);
+            DB::table('dialog_nodes')->insert(['id' => 100 + $quest, 'source_dialog_id' => 1, 'type' => 'special', 'content' => 'Zakończenie', 'action_data' => '[]', 'additional_actions' => json_encode(['setQuestStep' => ['value' => 100 + $quest]], JSON_THROW_ON_ERROR), 'position' => '{"x":0,"y":0}']);
+        }
+        $service = app(AuditBatches::class);
+        $service->startAudit('retro', 1, true);
+        $this->drain();
+        $issue = DB::table('quest_safety_issues')->where('code', 'unrecoverable_interruption')->first();
+        $user = \App\Models\User::factory()->create(['roles' => ['admin'], 'permissions' => ['world.write']]);
+        $workflow = app(\App\Services\QuestSafety\RepairWorkflow::class);
+        $plan = $workflow->create($user, 'retro', $issue->id);
+        $plan = $workflow->requestSimulation($user, $plan, $plan->revision, ['atomic-exchange']);
+        $workflow->simulate($plan->id, $plan->revision);
+        $this->drain();
+        $run = DB::table('quest_audit_batches')->where('kind', 'repair')->first();
+        $this->assertSame(12, DB::table('quest_audit_tasks')->where('batch_id', $run->id)->where('kind', 'analyze')->count());
+        $this->assertSame(6, DB::table('quest_audit_tasks')->where('batch_id', $run->id)->where('kind', 'repair_compare')->where('status', 'completed')->count());
+        $this->assertCount(6, $plan->fresh()->simulation['comparison']);
+        $this->assertSame([], $plan->fresh()->simulation['unchecked_quest_ids']);
+    }
+
+    public function test_replaced_world_epoch_invalidates_snapshot_even_when_sequence_is_unchanged(): void
+    {
+        $service = app(AuditBatches::class);
+        $run = $service->startAudit('retro', null, true);
+        $task = DB::table('quest_audit_tasks')->where('batch_id', $run->id)->first();
+        $service->process($task->id, $task->token);
+        DB::table('quest_safety_state')->update(['world_epoch' => (string) \Illuminate\Support\Str::uuid()]);
+        $this->drain();
+        $this->assertSame('stale', $service->progress($run->id)['status']);
+        $this->assertDatabaseCount('quest_safety_reports', 0);
+    }
+
+    public function test_expired_worker_cannot_publish_report_even_if_its_calculation_finishes(): void
+    {
+        $service = app(AuditBatches::class);
+        $run = $service->startAudit('retro', null, true);
+        $this->partialMock(\App\Services\QuestSafety\QuestSafetyService::class, function (\Mockery\MockInterface $mock): void {
+            $mock->shouldReceive('withMaps')->once()->andReturnUsing(function ($world, array $report): array {
+                DB::table('quest_audit_tasks')->where('kind', 'analyze')->where('status', 'running')->update(['lease_until' => now()->subSecond()]);
+
+                return $report;
+            });
+            $mock->shouldNotReceive('persist');
+        });
+        while ($task = DB::table('quest_audit_tasks')->where('status', 'queued')->orderBy('id')->first()) {
+            $service->process($task->id, $task->token);
+        }
+        $this->assertDatabaseCount('quest_safety_reports', 0);
+        $this->assertSame('running', DB::table('quest_audit_tasks')->where('kind', 'analyze')->value('status'));
+        app()->forgetInstance(\App\Services\QuestSafety\QuestSafetyService::class);
+        $service->recover();
+        $this->drain();
+        $this->assertSame('completed', $service->progress($run->id)['status']);
+        $this->assertDatabaseCount('quest_safety_reports', 1);
+    }
+
+    public function test_progress_and_resume_are_authenticated_and_scoped_to_selected_world(): void
+    {
+        $service = app(AuditBatches::class);
+        $run = $service->startAudit('retro', null, true);
+        $this->get(route('quest-audit-batches.progress', $run->id))->assertRedirect(route('login'));
+        $this->actingAs(\App\Models\User::factory()->create(['roles' => ['admin'], 'permissions' => ['world.write']]))->withSession(['world' => 'retro']);
+        $this->get(route('quest-audit-batches.progress', $run->id))->assertOk()->assertJsonPath('done', 0)->assertJsonPath('total', 1);
+        $task = DB::table('quest_audit_tasks')->first();
+        $service->fail($task->id, $task->token, 'Błąd testowy', false);
+        $this->post(route('quest-audit-batches.resume', $run->id))->assertRedirect();
+        $this->assertSame('queued', DB::table('quest_audit_tasks')->find($task->id)->status);
+        $this->withSession(['world' => 'classic'])->get(route('quest-audit-batches.progress', $run->id))->assertNotFound();
+        $this->post(route('quest-audit-batches.resume', $run->id))->assertNotFound();
+    }
+
+    public function test_corrupted_checkpoint_is_rejected_without_using_partial_data(): void
+    {
+        $run = app(AuditBatches::class)->startAudit('retro', null, true);
+        $snapshots = app(\App\Services\QuestSafety\SnapshotRepository::class);
+        $snapshots->write($run->id, 'checkpoint:test', ['queue' => [1, 2, 3]]);
+        DB::table('quest_audit_parts')->where('part_key', 'checkpoint:test')->update(['payload' => 'corrupted']);
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        $snapshots->read($run->id, 'checkpoint:test');
+    }
+
+    public function test_oversized_checkpoint_does_not_replace_the_last_good_checkpoint(): void
+    {
+        $run = app(AuditBatches::class)->startAudit('retro', null, true);
+        $snapshots = app(\App\Services\QuestSafety\SnapshotRepository::class);
+        $snapshots->write($run->id, 'checkpoint:test', ['head' => 3]);
+        config(['quest_safety.checkpoint_unpacked_bytes' => 50]);
+        try {
+            $snapshots->write($run->id, 'checkpoint:test', ['large' => str_repeat('x', 100)]);
+            $this->fail('Oversized checkpoint was accepted.');
+        } catch (\Illuminate\Validation\ValidationException) {
+            $this->assertSame(['head' => 3], $snapshots->read($run->id, 'checkpoint:test'));
+        }
+    }
+
+    public function test_ready_snapshot_is_republished_after_interrupted_remote_metadata_commit(): void
+    {
+        $service = app(AuditBatches::class);
+        $service->startAudit('retro', null, true);
+        $this->drain();
+        $hash = DB::table('quest_safety_state')->value('source_hash');
+        DB::table('quest_safety_state')->update(['source_hash' => str_repeat('0', 64), 'is_dirty' => true]);
+        $run = $service->startAudit('retro', null, true);
+        $this->drain();
+        $this->assertSame('completed', $service->progress($run->id)['status']);
+        $this->assertSame(1, DB::table('quest_audit_batches')->where('kind', 'snapshot')->count());
+        $this->assertSame($hash, DB::table('quest_safety_state')->value('source_hash'));
+        $this->assertFalse((bool) DB::table('quest_safety_state')->value('is_dirty'));
+    }
+}

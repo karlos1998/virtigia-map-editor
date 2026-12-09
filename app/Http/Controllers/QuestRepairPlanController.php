@@ -29,7 +29,9 @@ class QuestRepairPlanController extends Controller
         $state = $connection->table('quest_safety_state')->where('id', 1)->first();
         $history = DB::table('quest_repair_plan_events')->where('plan_id', $plan->id)->orderByDesc('id')->get()->map(fn ($event) => [...(array) $event, 'payload' => json_decode($event->payload, true, flags: JSON_THROW_ON_ERROR)]);
 
-        return Inertia::render('QuestSafety/Repair', ['plan' => $plan, 'issue' => $issue === null ? null : json_decode($issue->payload, true, flags: JSON_THROW_ON_ERROR), 'fresh' => $state !== null && ! $state->is_dirty && $state->source_hash === $plan->source_hash && $plan->config_hash === $safety->configHash(), 'history' => $history, 'changeSet' => $plan->change_set_id ? \App\Models\AiChangeSet::query()->find($plan->change_set_id)?->only(['id', 'status', 'revision']) : null]);
+        $batch = DB::table('quest_audit_batches')->where('world', $plan->world)->where('kind', 'repair')->where('context->plan_id', $plan->id)->latest('created_at')->value('id');
+
+        return Inertia::render('QuestSafety/Repair', ['batch' => $batch ? app(\App\Services\QuestSafety\AuditBatches::class)->progress($batch) : null, 'plan' => $plan, 'issue' => $issue === null ? null : json_decode($issue->payload, true, flags: JSON_THROW_ON_ERROR), 'fresh' => $state !== null && ! $state->is_dirty && $state->source_hash === $plan->source_hash && $plan->config_hash === $safety->configHash(), 'history' => $history, 'changeSet' => $plan->change_set_id ? \App\Models\AiChangeSet::query()->find($plan->change_set_id)?->only(['id', 'status', 'revision']) : null]);
     }
 
     public function simulate(ReviewQuestRepairPlanRequest $request, QuestRepairPlan $plan, RepairWorkflow $workflow): RedirectResponse

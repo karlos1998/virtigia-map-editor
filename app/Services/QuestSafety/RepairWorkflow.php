@@ -96,49 +96,44 @@ class RepairWorkflow
         if ($plan->status !== 'testing' || $plan->revision !== $revision) {
             return;
         }
-        $this->worlds->use($plan->world);
-        $snapshot = $this->current($plan);
-        $operations = $this->planner->select($plan->groups, $plan->selected ?? []);
-        $projection = $this->validateOperations($snapshot, $operations);
-        $related = [$plan->quest_id => true];
-        foreach (array_keys($snapshot->data['quests']) as $id) {
-            if (array_intersect($snapshot->relatedDialogs($id), $projection['dialog_ids']) !== []) {
-                $related[$id] = true;
-            }
-        }
-        $limit = (int) config('quest_safety.repair_max_quests', 4);
-        $questIds = array_keys($related);
-        $unchecked = array_slice($questIds, $limit);
-        $questIds = array_slice($questIds, 0, $limit);
+        app(AuditBatches::class)->startRepair($plan);
+    }
+
+    public function finishBatchedSimulation(QuestRepairPlan $plan, array $results, array $projection, string $batchId): void
+    {
         $comparison = [];
         $newConfirmed = [];
-        $needsAck = $unchecked !== [];
-        $settings = [...config('quest_safety', []), 'max_seconds' => (float) config('quest_safety.repair_seconds_per_quest', 8), 'max_spatial_seconds' => 2, 'max_states' => 10000];
-        foreach ($questIds as $questId) {
-            $before = $this->report($snapshot, $questId, $settings);
-            $after = $this->report($projection['world'], $questId, $settings);
-            $beforeIssues = array_column($before['issues'], null, 'fingerprint');
-            $afterIssues = array_column($after['issues'], null, 'fingerprint');
-            $introduced = array_diff_key($afterIssues, $beforeIssues);
-            foreach ($introduced as $finding) {
-                if ($finding['certainty'] === 'confirmed_in_model') {
-                    $newConfirmed[] = ['quest_id' => $questId, 'code' => $finding['code'], 'title' => $finding['title']];
-                }
-            }
-            $removed = array_diff_key($beforeIssues, $afterIssues);
-            $targetBefore = isset($beforeIssues[$plan->issue_fingerprint]);
-            $targetAfter = isset($afterIssues[$plan->issue_fingerprint]);
-            if (! $before['complete'] || ! $after['complete'] || $introduced !== [] || ($questId === $plan->quest_id && (! $targetBefore || $targetAfter || ($after['metrics']['finishing_states'] ?? 0) === 0))) {
-                $needsAck = true;
-            }
-            $summary = fn ($r) => ['status' => $r['status'], 'complete' => $r['complete'], 'metrics' => $r['metrics'], 'uncertainty' => $r['uncertainty'], 'issues' => array_map(fn ($i) => array_intersect_key($i, array_flip(['fingerprint', 'code', 'certainty', 'title'])), $r['issues'])];
-            $comparison[] = ['quest_id' => $questId, 'before' => $summary($before), 'after' => $summary($after), 'introduced' => array_values($introduced), 'not_reproduced' => array_keys($removed), 'target_before' => $targetBefore, 'target_after' => $targetAfter];
+        $needsAck = false;
+        foreach ($results as $result) {
+            $comparison[] = $result['comparison'];
+            array_push($newConfirmed, ...$result['new_confirmed']);
+            $needsAck = $needsAck || $result['needs_ack'];
         }
-        $simulation = ['source_hash' => $plan->source_hash, 'operations_hash' => hash('sha256', json_encode($operations, JSON_THROW_ON_ERROR)), 'changes' => $projection['changes'], 'comparison' => $comparison, 'unchecked_quest_ids' => $unchecked, 'new_confirmed' => $newConfirmed, 'needs_ack' => $needsAck, 'ready' => $projection['changes'] !== [] && $newConfirmed === [], 'checked_at' => now()->toIso8601String()];
-        $changed = QuestRepairPlan::query()->whereKey($planId)->where('revision', $revision)->where('status', 'testing')->update(['simulation' => json_encode($simulation, JSON_THROW_ON_ERROR), 'status' => 'review']);
+        $simulation = ['source_hash' => $plan->source_hash, 'operations_hash' => $projection['operations_hash'], 'changes' => $projection['changes'], 'comparison' => $comparison, 'unchecked_quest_ids' => [], 'batch_id' => $batchId, 'new_confirmed' => $newConfirmed, 'needs_ack' => $needsAck, 'ready' => $projection['changes'] !== [] && $newConfirmed === [], 'checked_at' => now()->toIso8601String()];
+        $changed = QuestRepairPlan::query()->whereKey($plan->id)->where('revision', $plan->revision)->where('status', 'testing')->update(['simulation' => json_encode($simulation, JSON_THROW_ON_ERROR), 'status' => 'review']);
         if ($changed) {
             $this->event($plan->fresh(), 'simulated', null, ['ready' => $simulation['ready'], 'needs_ack' => $needsAck]);
         }
+    }
+
+    public function compareBatchedReports(QuestRepairPlan $plan, int $questId, array $before, array $after): array
+    {
+        $beforeIssues = array_column($before['issues'], null, 'fingerprint');
+        $afterIssues = array_column($after['issues'], null, 'fingerprint');
+        $introduced = array_diff_key($afterIssues, $beforeIssues);
+        $newConfirmed = [];
+        foreach ($introduced as $finding) {
+            if ($finding['certainty'] === 'confirmed_in_model') {
+                $newConfirmed[] = ['quest_id' => $questId, 'code' => $finding['code'], 'title' => $finding['title']];
+            }
+        }
+        $targetBefore = isset($beforeIssues[$plan->issue_fingerprint]);
+        $targetAfter = isset($afterIssues[$plan->issue_fingerprint]);
+        $needsAck = ! $before['complete'] || ! $after['complete'] || $introduced !== [] || ($questId === $plan->quest_id && (! $targetBefore || $targetAfter || ($after['metrics']['finishing_states'] ?? 0) === 0));
+        $compact = fn ($issue) => array_intersect_key($issue, array_flip(['fingerprint', 'code', 'certainty', 'title']));
+        $summary = fn ($r) => ['status' => $r['status'], 'complete' => $r['complete'], 'metrics' => $r['metrics'], 'uncertainty' => $r['uncertainty'], 'issues' => array_map($compact, $r['issues'])];
+
+        return ['comparison' => ['quest_id' => $questId, 'before' => $summary($before), 'after' => $summary($after), 'introduced' => array_values(array_map($compact, $introduced)), 'not_reproduced' => array_keys(array_diff_key($beforeIssues, $afterIssues)), 'target_before' => $targetBefore, 'target_after' => $targetAfter], 'new_confirmed' => $newConfirmed, 'needs_ack' => $needsAck];
     }
 
     public function approve(User $user, QuestRepairPlan $plan, int $revision, bool $acceptUncertainty, ?string $note): QuestRepairPlan
@@ -169,6 +164,9 @@ class RepairWorkflow
 
     public function failed(int $planId, int $revision): void
     {
+        if (DB::table('quest_audit_batches')->where('kind', 'repair')->where('context->plan_id', $planId)->where('context->plan_revision', $revision)->whereNotIn('status', ['stale', 'cancelled'])->exists()) {
+            return;
+        }
         $updated = QuestRepairPlan::query()->whereKey($planId)->where('revision', $revision)->where('status', 'testing')->update(['status' => 'failed', 'simulation' => json_encode(['ready' => false, 'error' => 'Symulacja nie została ukończona. Dane mogły się zmienić; przygotuj nowy plan lub sprawdź logi.'], JSON_THROW_ON_ERROR)]);
         if ($updated) {
             $this->event(QuestRepairPlan::query()->findOrFail($planId), 'simulation_failed', null, []);
@@ -237,18 +235,6 @@ class RepairWorkflow
         }
 
         return $projection;
-    }
-
-    private function report(WorldSnapshot $world, int $questId, array $settings): array
-    {
-        $report = $this->analyzer->analyze($world, $questId, $settings);
-        $spatial = $this->spatial->inspect($world, $questId, $world->relatedDialogs($questId), $settings);
-        $exchanges = $this->exchanges->inspect($world, $questId, $world->relatedDialogs($questId));
-        $report['issues'] = [...$report['issues'], ...$spatial['issues'], ...$exchanges['issues']];
-        $report['uncertainty'] = array_values(array_unique([...$report['uncertainty'], ...$spatial['uncertainty'], ...$exchanges['uncertainty']]));
-        $report['complete'] = $report['complete'] && $report['uncertainty'] === [];
-
-        return $report;
     }
 
     private function event(QuestRepairPlan $plan, string $event, ?int $user, array $payload): void

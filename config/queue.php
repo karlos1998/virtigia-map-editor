@@ -29,6 +29,9 @@ return [
     */
 
     'connections' => [
+        'quest-audits' => [
+            'driver' => 'redis', 'connection' => 'default', 'queue' => 'quest-audits', 'retry_after' => 120, 'block_for' => 5, 'after_commit' => true,
+        ],
 
         'sync' => [
             'driver' => 'sync',

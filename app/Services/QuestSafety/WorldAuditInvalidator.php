@@ -12,6 +12,10 @@ class WorldAuditInvalidator
             return;
         }
         // Keep invalidation in the writer's transaction: rollback restores both data and freshness.
-        $connection->table('quest_safety_state')->where('id', 1)->update(['is_dirty' => true]);
+        $values = ['is_dirty' => true];
+        if ($connection->getSchemaBuilder()->hasColumn('quest_safety_state', 'change_sequence')) {
+            $values['change_sequence'] = $connection->raw('change_sequence + 1');
+        }
+        $connection->table('quest_safety_state')->where('id', 1)->update($values);
     }
 }

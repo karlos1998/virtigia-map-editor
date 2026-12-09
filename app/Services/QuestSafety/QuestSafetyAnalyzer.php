@@ -7,14 +7,17 @@ use App\Services\GridPathfinder;
 
 class QuestSafetyAnalyzer
 {
-    public const VERSION = 2;
+    public const VERSION = 3;
 
     public function __construct(private readonly GridPathfinder $paths) {}
 
-    public function analyze(WorldSnapshot $world, int $questId, array $settings = [], array $seeds = []): array
+    public function analyze(WorldSnapshot $world, int $questId, array $settings = [], array $seeds = [], array $checkpoint = []): array
     {
         $maxStates = (int) ($settings['max_states'] ?? 20000);
-        $deadline = microtime(true) + (float) ($settings['max_seconds'] ?? 25);
+        $started = microtime(true);
+        $elapsed = (float) ($checkpoint['elapsed'] ?? 0);
+        $checkpointed = (bool) ($settings['checkpointed'] ?? false);
+        $deadline = $started + (float) ($checkpointed ? ($settings['slice_seconds'] ?? 5) : ($settings['max_seconds'] ?? 25));
         $navigator = new WorldNavigator($world, $this->paths, (int) ($settings['max_tiles'] ?? 1000000));
         $related = $world->relatedDialogs($questId);
         $caps = [];
@@ -230,49 +233,60 @@ class QuestSafetyAnalyzer
         $levels = array_values(array_unique($levels));
         sort($levels);
         $profiles = $settings['professions'] ?? array_column(Profession::cases(), 'value');
-        if ($seeds !== []) {
-            foreach ($seeds as $seed) {
-                $add([...$base, ...$seed], null, [['type' => 'seed', 'state' => $seed]]);
-            }
-        } else {
-            foreach ($world->data['npcs'] as $npc) {
-                if ((int) ($npc['base']['type'] ?? 0) === 4) {
-                    continue;
+        if ($checkpoint === []) {
+            if ($seeds !== []) {
+                foreach ($seeds as $seed) {
+                    $add([...$base, ...$seed], null, [['type' => 'seed', 'state' => $seed]]);
                 }
-                if (! in_array($npc['dialog_id'], $related, true)) {
-                    continue;
-                }
-                foreach ($npc['locations'] as $location) {
-                    if ($world->data['maps'][$location['map_id']]['is_internal'] ?? false) {
-                        $unknown['quest_start_on_internal_map'] = true;
-
+            } else {
+                foreach ($world->data['npcs'] as $npc) {
+                    if ((int) ($npc['base']['type'] ?? 0) === 4) {
                         continue;
                     }
-                    $point = $navigator->seed($location);
-                    if ($point === null) {
-                        $unknown['no_start_approach:'.$npc['id']] = true;
-
+                    if (! in_array($npc['dialog_id'], $related, true)) {
                         continue;
                     }
-                    foreach ($profiles as $profession) {
-                        foreach ($levels as $level) {
-                            $seed = [...$base, 'position' => $point, 'profession' => $profession, 'level' => $level];
-                            $start = $world->starts[$npc['dialog_id']] ?? null;
-                            if ($start === null) {
-                                continue;
-                            }
-                            $possible = $this->canStart(new DialogMachine($world, $caps), $world, $start, [...$seed, 'npc' => $npc['id']]);
-                            if ($possible) {
-                                $add($seed, null, [['type' => 'start', 'npc_id' => $npc['id'], 'position' => $point, 'profession' => $profession, 'level' => $level]]);
+                    foreach ($npc['locations'] as $location) {
+                        if ($world->data['maps'][$location['map_id']]['is_internal'] ?? false) {
+                            $unknown['quest_start_on_internal_map'] = true;
+
+                            continue;
+                        }
+                        $point = $navigator->seed($location);
+                        if ($point === null) {
+                            $unknown['no_start_approach:'.$npc['id']] = true;
+
+                            continue;
+                        }
+                        foreach ($profiles as $profession) {
+                            foreach ($levels as $level) {
+                                $seed = [...$base, 'position' => $point, 'profession' => $profession, 'level' => $level];
+                                $start = $world->starts[$npc['dialog_id']] ?? null;
+                                if ($start === null) {
+                                    continue;
+                                }
+                                $possible = $this->canStart(new DialogMachine($world, $caps), $world, $start, [...$seed, 'npc' => $npc['id']]);
+                                if ($possible) {
+                                    $add($seed, null, [['type' => 'start', 'npc_id' => $npc['id'], 'position' => $point, 'profession' => $profession, 'level' => $level]]);
+                                }
                             }
                         }
                     }
                 }
             }
+            if ($states === []) {
+                $unknown['missing_start_route'] = true;
+            }
+        } else {
+            foreach (['states', 'parents', 'reverse', 'keys', 'queue', 'hazards', 'goals', 'unknown', 'issues', 'generated'] as $name) {
+                ${$name} = $checkpoint[$name];
+            }
+            $machine->unknown = $checkpoint['machine_unknown'];
+            $navigator->unknown = $checkpoint['navigator_unknown'];
         }
-        if ($states === []) {
-            $unknown['missing_start_route'] = true;
-        }
+        $save = function (int $head, int $hazardCursor = 0) use (&$states, &$parents, &$reverse, &$keys, &$queue, &$hazards, &$goals, &$unknown, &$issues, &$generated, $machine, $navigator, $elapsed, $started): array {
+            return ['paused' => true, 'checkpoint' => ['states' => $states, 'parents' => $parents, 'reverse' => $reverse, 'keys' => $keys, 'queue' => $queue, 'hazards' => $hazards, 'goals' => $goals, 'unknown' => $unknown, 'issues' => $issues, 'generated' => $generated, 'machine_unknown' => $machine->unknown, 'navigator_unknown' => $navigator->unknown, 'head' => $head, 'hazard_cursor' => $hazardCursor, 'elapsed' => $elapsed + microtime(true) - $started], 'metrics' => ['processed_states' => $head, 'queued_states' => count($queue), 'hazards' => $hazardCursor]];
+        };
         $process = function (array $result, int $parent, array $prefix = []) use (&$process, $add, $world, $navigator, &$unknown, $caps): void {
             $s = $result['state'];
             $trace = [...$prefix, ...$result['trace']];
@@ -349,9 +363,13 @@ class QuestSafetyAnalyzer
             }
             $add($s, $parent, $trace);
         };
-        $head = 0;
+        $head = (int) ($checkpoint['head'] ?? 0);
+        $sliceStart = $head;
+        if ($checkpointed) {
+            $deadline = microtime(true) + (float) ($settings['slice_seconds'] ?? 5);
+        }
         for (; $head < count($queue); $head++) {
-            if (microtime(true) > $deadline) {
+            if (microtime(true) > $deadline || ($checkpointed && $head - $sliceStart >= (int) ($settings['slice_states'] ?? 500))) {
                 $unknown['time_budget'] = true;
                 break;
             }
@@ -549,6 +567,11 @@ class QuestSafetyAnalyzer
                 }
             }
         }
+        if ($checkpointed && $head < count($queue) && $elapsed + microtime(true) - $started < (float) ($settings['max_seconds'] ?? 300)) {
+            unset($unknown['time_budget']);
+
+            return $save($head);
+        }
         $canFinish = $goals;
         $back = array_keys($goals);
         for ($i = 0; $i < count($back); $i++) {
@@ -576,7 +599,16 @@ class QuestSafetyAnalyzer
                 $issues['profile:'.$profile] = ['fingerprint' => hash('sha256', $questId.':profile:'.$profile), 'code' => 'profile_no_completion', 'severity' => 'error', 'certainty' => $uncertainty === [] && ! $incomplete ? 'confirmed_in_model' : 'suspected', 'quest_id' => $questId, 'step_id' => null, 'dialog_id' => null, 'node_id' => null, 'title' => 'Brak zakończenia dla profilu '.$profile, 'message' => 'Inne badane profile mogą zakończyć zadanie. Ten profil nie ma drogi do końca w zbadanym grafie.', 'trace' => $this->trace($ids[0], $parents), 'routes' => [], 'assumptions' => $uncertainty, 'professions' => [explode(':', $profile)[0]]];
             }
         }
-        foreach ($hazards as $hazard) {
+        $hazardStart = (int) ($checkpoint['hazard_cursor'] ?? 0);
+        foreach (array_slice($hazards, $hazardStart, preserve_keys: true) as $hazardIndex => $hazard) {
+            if ($checkpointed && (microtime(true) > $deadline || $hazardIndex - $hazardStart >= (int) ($settings['slice_hazards'] ?? 50))) {
+                if ($elapsed + microtime(true) - $started < (float) ($settings['max_seconds'] ?? 300)) {
+                    return $save($head, $hazardIndex);
+                }
+                $incomplete = true;
+                $uncertainty[] = 'evaluation_budget';
+                break;
+            }
             if (isset($canFinish[$hazard['to']]) || ! isset($canFinish[$hazard['from']])) {
                 continue;
             }
@@ -651,9 +683,9 @@ class QuestSafetyAnalyzer
                     }
                 }
                 $probe = $entry === null ? ['status' => 'no_accessible_map_entry', 'path' => []] : $navigator->witness($entry, $goal);
-                $unblocked = $entry === null ? ['path' => []] : $this->paths->find($world->data['maps'][$goal['map_id']] ?? [], $entry, $goal, [], 1);
+                $unblocked = $entry === null ? ['path' => []] : $this->paths->find($world->map($goal['map_id']), $entry, $goal, [], 1);
                 $blockers = [];
-                $map = $world->data['maps'][$goal['map_id']] ?? [];
+                $map = $world->map($goal['map_id']);
                 foreach ($unblocked['path'] as $point) {
                     $id = $navigator->blockers($goal['map_id'])[$point['y'] * ($map['width'] ?? 0) + $point['x']] ?? null;
                     if ($id !== null) {

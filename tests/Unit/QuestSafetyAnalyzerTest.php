@@ -48,6 +48,50 @@ class QuestSafetyAnalyzerTest extends TestCase
         return (new QuestSafetyAnalyzer(new GridPathfinder))->analyze(new WorldSnapshot($data), 1, ['professions' => ['w'], 'max_seconds' => 5, ...$settings]);
     }
 
+    public function test_checkpoint_round_trip_resumes_the_search_and_issue_evaluation_without_changing_results(): void
+    {
+        $world = new WorldSnapshot($this->fixture());
+        $analyzer = new QuestSafetyAnalyzer(new GridPathfinder);
+        $settings = ['professions' => ['w'], 'max_seconds' => 300];
+        $whole = $analyzer->analyze($world, 1, $settings);
+        $checkpoint = [];
+        $slices = 0;
+        do {
+            $part = $analyzer->analyze($world, 1, [...$settings, 'checkpointed' => true, 'slice_states' => 2, 'slice_hazards' => 2], [], $checkpoint);
+            if ($part['paused'] ?? false) {
+                $checkpoint = json_decode(json_encode($part['checkpoint'], JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
+            }
+            $this->assertLessThan(500, ++$slices);
+        } while ($part['paused'] ?? false);
+        $this->assertGreaterThan(1, $slices);
+        $this->assertSame($whole['metrics'], $part['metrics']);
+        $this->assertSame(array_column($whole['issues'], 'fingerprint'), array_column($part['issues'], 'fingerprint'));
+        $this->assertSame($whole['uncertainty'], $part['uncertainty']);
+    }
+
+    public function test_spatial_probes_resume_from_cached_entries_instead_of_repeating_the_first_probe(): void
+    {
+        $data = $this->fixture();
+        $data['nodes'][12]['type'] = 'special';
+        foreach ([2, 3, 4] as $id) {
+            $data['respawns'][$id] = ['map_id' => 1, 'x' => 0, 'y' => 1];
+        }
+        $world = new WorldSnapshot($data);
+        $audit = new SpatialAudit(new GridPathfinder);
+        $whole = $audit->inspect($world, 1, [3]);
+        $checkpoint = [];
+        $iterations = 0;
+        do {
+            $part = $audit->inspect($world, 1, [3], ['checkpointed' => true, 'max_spatial_probes' => 1, 'max_seconds' => 300], $checkpoint);
+            if ($part['paused'] ?? false) {
+                $checkpoint = json_decode(json_encode($part['checkpoint'], JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
+            }
+            $this->assertLessThan(20, ++$iterations);
+        } while ($part['paused'] ?? false);
+        $this->assertGreaterThan(1, $iterations);
+        $this->assertSame($whole, $part);
+    }
+
     public function test_answer_timeout_death_checks_the_same_reentry_failure_as_an_explicit_answer(): void
     {
         $data = $this->fixture();

@@ -80,3 +80,4 @@ jobs:
             docker compose -f docker-compose.production.yml run --rm app php artisan dialog-integrity:refresh --no-interaction
             docker compose -f docker-compose.production.yml run --rm app php artisan horizon:terminate || true
             docker compose -f docker-compose.production.yml up -d --no-deps --force-recreate app worker scheduler phpmyadmin
+            docker compose -f docker-compose.production.yml run --rm app php artisan quests:audit --force --no-interaction

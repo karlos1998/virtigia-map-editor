@@ -130,7 +130,7 @@ class RepairProjection
         }
 
         // Rebuild every index from the changed graph; no relation from the original snapshot may survive.
-        return ['world' => new WorldSnapshot($data), 'changes' => $changes, 'dialog_ids' => array_keys($dialogs)];
+        return ['world' => $world->withData($data), 'changes' => $changes, 'dialog_ids' => array_keys($dialogs)];
     }
 
     private function change(array &$changes, string $entity, int $id, string $field, mixed $before, mixed $after): void

@@ -2,10 +2,8 @@
 
 namespace App\Services\QuestSafety;
 
-use App\Jobs\AnalyzeQuestSafety;
 use App\Services\WorldTemplateConnectionResolver;
 use Illuminate\Database\Connection;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 class QuestSafetyService
@@ -27,57 +25,24 @@ class QuestSafetyService
 
     public function plan(string $world, ?int $questId = null, bool $force = false): int
     {
-        $connection = $this->connection($world);
-        if (! $this->available($connection)) {
+        if (! $this->available($this->connection($world))) {
             return 0;
         }
-        $config = $this->configHash();
-        $snapshot = $connection->transaction(function () use ($connection, $config): WorldSnapshot {
-            $connection->table('quest_safety_state')->where('id', 1)->lockForUpdate()->first();
-            $snapshot = $this->loader->load($connection);
-            $connection->table('quest_safety_state')->updateOrInsert(['id' => 1], ['source_hash' => $snapshot->data['hash'], 'config_hash' => $config, 'analyzer_version' => QuestSafetyAnalyzer::VERSION, 'requested_at' => now(), 'is_dirty' => false]);
+        app(AuditBatches::class)->startAudit($world, $questId, $force);
 
-            return $snapshot;
-        });
-        $hash = $snapshot->data['hash'];
-        Cache::put($this->cacheKey($world, $hash, $config), $snapshot->data, (int) config('quest_safety.snapshot_ttl_seconds', 7200));
-        $existing = $connection->table('quest_safety_reports')->get()->keyBy('quest_id');
-        $count = 0;
-        foreach (array_keys($snapshot->data['quests']) as $id) {
-            if ($questId !== null && $questId !== $id) {
-                continue;
-            }
-            $old = $existing->get($id);
-            if (! $force && $old !== null && $old->source_hash === $hash && $old->config_hash === $config && $old->analyzer_version === QuestSafetyAnalyzer::VERSION && $old->status !== 'failed') {
-                continue;
-            }
-            AnalyzeQuestSafety::dispatch($world, $id, $hash, $config);
-            $count++;
-        }
-
-        return $count;
+        return 1;
     }
 
+    /** Compatibility for jobs queued by the previous release: hand off to the durable pipeline. */
     public function analyze(string $world, int $questId, string $hash, string $config): bool
     {
-        $connection = $this->connection($world);
-        $current = $connection->table('quest_safety_state')->where('id', 1)->first();
-        if ($current === null || $current->is_dirty || $current->source_hash !== $hash || $current->config_hash !== $config || (int) $current->analyzer_version !== QuestSafetyAnalyzer::VERSION) {
-            return false;
-        }
-        $data = Cache::get($this->cacheKey($world, $hash, $config));
-        if ($data === null) {
-            $data = $this->loader->load($connection)->data;
-            if ($data['hash'] !== $hash) {
-                return false;
-            }
-        }
-        $snapshot = new WorldSnapshot($data);
-        $report = $this->analyzer->analyze($snapshot, $questId, config('quest_safety', []));
-        $dialogs = $snapshot->relatedDialogs($questId);
-        $spatial = $this->spatial->inspect($snapshot, $questId, $dialogs, config('quest_safety', []));
-        $exchanges = $this->exchanges->inspect($snapshot, $questId, $dialogs);
-        $report['issues'] = [...$report['issues'], ...$spatial['issues'], ...$exchanges['issues']];
+        $this->plan($world, $questId, true);
+
+        return false;
+    }
+
+    public function withMaps(WorldSnapshot $snapshot, array $report): array
+    {
         $mapIds = [];
         foreach ($report['issues'] as $issue) {
             foreach ([$issue['position']['map_id'] ?? null, $issue['before']['position']['map_id'] ?? null, $issue['after']['position']['map_id'] ?? null] as $id) {
@@ -91,20 +56,15 @@ class QuestSafetyService
         }
         $report['maps'] = [];
         foreach (array_keys($mapIds) as $mapId) {
-            $map = $snapshot->data['maps'][$mapId] ?? null;
-            if ($map === null) {
+            $map = $snapshot->map($mapId);
+            if ($map === []) {
                 continue;
             }
             $report['maps'][$mapId] = ['id' => $mapId, 'name' => $map['name'], 'width' => $map['width'], 'height' => $map['height'], 'collision' => $map['collision'],
                 'npcs' => array_map(fn ($npc) => ['id' => $npc['id'], 'name' => $npc['base']['name'] ?? 'NPC', 'category' => $npc['base']['category'] ?? 'NPC', 'type' => $npc['base']['type'] ?? 0, 'x' => $npc['location']['x'], 'y' => $npc['location']['y']], $snapshot->npcsByMap[$mapId] ?? [])];
         }
-        $report['uncertainty'] = array_values(array_unique([...$report['uncertainty'], ...$spatial['uncertainty'], ...$exchanges['uncertainty']]));
-        if ($report['uncertainty'] !== [] && $report['status'] === 'analyzed') {
-            $report['status'] = 'conditional';
-            $report['complete'] = false;
-        }
 
-        return $this->persist($connection, $questId, $hash, $config, $dialogs, $report);
+        return $report;
     }
 
     public function persist(Connection $connection, int $questId, string $hash, string $config, array $dialogs, array $report): bool
@@ -144,7 +104,7 @@ class QuestSafetyService
         });
     }
 
-    public function inspect(Connection $connection, ?int $questId = null, ?int $dialogId = null): array
+    public function inspect(Connection $connection, ?int $questId = null, ?int $dialogId = null, ?string $world = null): array
     {
         if (! $this->available($connection)) {
             return ['available' => false, 'reports' => [], 'issues' => [], 'state' => null];
@@ -158,7 +118,9 @@ class QuestSafetyService
         $history = $connection->table('quest_safety_issue_events')->whereIn('issue_id', $issues->pluck('id'))->orderByDesc('id')->get()->groupBy('issue_id');
         $state = $connection->table('quest_safety_state')->where('id', 1)->first();
 
-        return ['available' => true, 'state' => $state, 'reports' => $reports->map(fn ($r) => ['quest_id' => $r->quest_id, 'checked_at' => $r->checked_at, 'fresh' => $state !== null && ! $state->is_dirty && $state->source_hash === $r->source_hash && $state->config_hash === $r->config_hash && (int) $r->analyzer_version === QuestSafetyAnalyzer::VERSION, 'report' => json_decode($r->report, true, flags: JSON_THROW_ON_ERROR)])->all(),
+        $world ??= request()->attributes->get('world_template')?->slug;
+
+        return ['available' => true, 'state' => $state, 'batches' => $world ? app(AuditBatches::class)->latest($world) : [], 'reports' => $reports->map(fn ($r) => ['quest_id' => $r->quest_id, 'checked_at' => $r->checked_at, 'fresh' => $state !== null && ! $state->is_dirty && $state->source_hash === $r->source_hash && $state->config_hash === $r->config_hash && (int) $r->analyzer_version === QuestSafetyAnalyzer::VERSION, 'report' => json_decode($r->report, true, flags: JSON_THROW_ON_ERROR)])->all(),
             'issues' => $issues->map(fn ($i) => [...(array) $i, 'payload' => json_decode($i->payload, true, flags: JSON_THROW_ON_ERROR), 'history' => $history->get($i->id, collect())->all()])->all()];
     }
 

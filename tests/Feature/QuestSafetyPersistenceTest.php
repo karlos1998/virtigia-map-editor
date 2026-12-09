@@ -2,13 +2,11 @@
 
 namespace Tests\Feature;
 
-use App\Jobs\AnalyzeQuestSafety;
 use App\Jobs\PlanQuestSafetyAudit;
 use App\Models\User;
 use App\Models\WorldTemplate;
 use App\Services\QuestSafety\QuestSafetyAnalyzer;
 use App\Services\QuestSafety\QuestSafetyService;
-use App\Services\QuestSafety\WorldLoader;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -50,11 +48,13 @@ class QuestSafetyPersistenceTest extends TestCase
         DB::table('dialogs')->insert(['id' => 12, 'name' => 'Strażnik']);
         DB::table('maps')->insert(['id' => 1, 'name' => 'Mapa', 'x' => 2, 'y' => 2, 'col' => '0000']);
         (require database_path('migrations/remote/2026_12_09_164418_create_quest_safety_audit_tables.php'))->up();
+        (require database_path('migrations/remote/2026_12_09_192656_add_quest_safety_change_sequence.php'))->up();
         $this->state();
     }
 
     protected function tearDown(): void
     {
+        (require database_path('migrations/remote/2026_12_09_192656_add_quest_safety_change_sequence.php'))->down();
         (require database_path('migrations/remote/2026_12_09_164418_create_quest_safety_audit_tables.php'))->down();
         foreach (['maps', 'dialogs', 'quest_steps', 'quests'] as $table) {
             Schema::dropIfExists($table);
@@ -154,12 +154,13 @@ class QuestSafetyPersistenceTest extends TestCase
 
     public function test_map_collision_edits_invalidate_snapshots_without_relying_on_timestamps_or_counts(): void
     {
-        $loader = app(WorldLoader::class);
-        $before = $loader->load(DB::connection());
+        $loader = app(\App\Services\QuestSafety\SnapshotRepository::class);
+        $meta = $loader->initialize(DB::connection());
+        $before = $loader->page(DB::connection(), $meta['tables']['maps'], [])['json'];
         DB::table('maps')->where('id', 1)->update(['col' => '0010']);
-        $after = $loader->load(DB::connection());
-        $this->assertNotSame($before->data['hash'], $after->data['hash']);
-        $this->assertContains('npcs', $after->data['missing_tables']);
+        $after = $loader->page(DB::connection(), $meta['tables']['maps'], [])['json'];
+        $this->assertNotSame(hash('sha256', $before), hash('sha256', $after));
+        $this->assertContains('npcs', $meta['missing']);
     }
 
     public function test_planner_enqueues_world_scoped_jobs_and_skips_unchanged_reports(): void
@@ -167,12 +168,23 @@ class QuestSafetyPersistenceTest extends TestCase
         Queue::fake();
         $service = app(QuestSafetyService::class);
         $this->assertSame(1, $service->plan('retro'));
-        Queue::assertPushed(AnalyzeQuestSafety::class, fn ($job) => $job->world === 'retro' && $job->questId === 1);
-        $state = DB::table('quest_safety_state')->first();
-        $service->persist(DB::connection(), 1, $state->source_hash, $state->config_hash, [12], $this->report());
-        $this->assertSame(0, $service->plan('retro'));
+        Queue::assertPushed(\App\Jobs\ProcessQuestAuditTask::class);
+        $drain = function (): void {
+            $count = 0;
+            while ($task = DB::table('quest_audit_tasks')->where('status', 'queued')->orderBy('id')->first()) {
+                app(\App\Services\QuestSafety\AuditBatches::class)->process($task->id, $task->token);
+                $this->assertLessThan(200, ++$count);
+            }
+        };
+        $drain();
+        $this->assertSame(1, DB::table('quest_audit_tasks')->where('kind', 'analyze')->count());
+        $this->assertSame(1, $service->plan('retro'));
+        $drain();
+        $this->assertSame(1, DB::table('quest_audit_tasks')->where('kind', 'analyze')->count());
         DB::table('maps')->where('id', 1)->update(['col' => '0100']);
         $this->assertSame(1, $service->plan('retro'));
+        $drain();
+        $this->assertSame(2, DB::table('quest_audit_tasks')->where('kind', 'analyze')->count());
     }
 
     public function test_requests_are_authorized_validated_and_use_the_session_world(): void

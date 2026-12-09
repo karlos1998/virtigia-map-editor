@@ -30,6 +30,16 @@ Schedule::command('telescope:prune --hours=48')->daily();
 Schedule::command('queue:prune-failed --hours=6')->hourly();
 Schedule::command('world-template-updates:prune')->everyTenMinutes()->withoutOverlapping();
 Schedule::command('assets:prune-operations')->hourly()->withoutOverlapping();
+Schedule::call(function (): void {
+    if (\Illuminate\Support\Facades\Schema::hasTable('quest_audit_batches')) {
+        app(\App\Services\QuestSafety\AuditBatches::class)->recover();
+    }
+})->name('quest-audits:recover')->everyMinute()->withoutOverlapping();
+Schedule::call(function (): void {
+    if (\Illuminate\Support\Facades\Schema::hasTable('quest_audit_batches')) {
+        app(\App\Services\QuestSafety\AuditBatches::class)->prune();
+    }
+})->name('quest-audits:prune')->daily()->withoutOverlapping();
 
 Schedule::job(new RecordQueueHeartbeatJob)->everyTenMinutes();
 

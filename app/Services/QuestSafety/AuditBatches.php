@@ -1,0 +1,522 @@
+<?php
+
+namespace App\Services\QuestSafety;
+
+use App\Jobs\ProcessQuestAuditTask;
+use App\Models\QuestRepairPlan;
+use App\Services\WorldTemplateConnectionResolver;
+use Illuminate\Database\Connection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Throwable;
+
+class AuditBatches
+{
+    public function __construct(private readonly SnapshotRepository $snapshots, private readonly WorldTemplateConnectionResolver $resolver) {}
+
+    public function connection(string $world): Connection
+    {
+        $name = $this->resolver->connectionNameFor($world);
+        abort_if($name === null, 404);
+
+        return DB::connection($name);
+    }
+
+    private function create(string $world, string $kind, string $key, array $context): object
+    {
+        $id = (string) Str::uuid();
+        DB::table('quest_audit_batches')->insertOrIgnore(['id' => $id, 'world' => $world, 'kind' => $kind, 'active_key' => $key, 'status' => 'pending', 'context' => json_encode($context, JSON_THROW_ON_ERROR), 'config_hash' => app(QuestSafetyService::class)->configHash(), 'analyzer_version' => QuestSafetyAnalyzer::VERSION, 'created_at' => now(), 'updated_at' => now()]);
+
+        return DB::table('quest_audit_batches')->where('active_key', $key)->first();
+    }
+
+    public function startAudit(string $world, ?int $quest = null, bool $force = false): object
+    {
+        $run = DB::transaction(function () use ($world, $quest, $force): object {
+            $run = $this->create($world, 'audit', 'audit:'.$world.':'.($quest ?? 'all'), ['quest_id' => $quest, 'force' => $force]);
+            $this->task($run->id, 'prepare', 'prepare');
+
+            return $run;
+        });
+        $this->dispatch($run->id);
+
+        return $run;
+    }
+
+    public function startRepair(QuestRepairPlan $plan): object
+    {
+        $run = DB::transaction(function () use ($plan): object {
+            $run = $this->create($plan->world, 'repair', 'repair:'.$plan->id.':'.$plan->revision, ['plan_id' => $plan->id, 'plan_revision' => $plan->revision]);
+            $this->task($run->id, 'prepare', 'prepare');
+
+            return $run;
+        });
+        $this->dispatch($run->id);
+
+        return $run;
+    }
+
+    private function task(string $run, string $key, string $kind, array $context = [], string $status = 'pending'): void
+    {
+        DB::table('quest_audit_tasks')->insertOrIgnore(['batch_id' => $run, 'task_key' => $key, 'kind' => $kind, 'context' => json_encode($context, JSON_THROW_ON_ERROR), 'status' => $status, 'created_at' => now(), 'updated_at' => now()]);
+    }
+
+    public function dispatch(?string $run = null): void
+    {
+        // A bounded dispatcher is also an outbox recovery path if the worker dies after SQL commit.
+        $ids = DB::table('quest_audit_tasks')->where('status', 'pending')->when($run, fn ($q) => $q->where('batch_id', $run))->orderBy('id')->limit(100)->pluck('id');
+        foreach ($ids as $id) {
+            $token = (string) Str::uuid();
+            $claimed = DB::table('quest_audit_tasks')->where('id', $id)->where('status', 'pending')->update(['status' => 'queued', 'token' => $token, 'dispatched_at' => now(), 'updated_at' => now()]);
+            if ($claimed) {
+                ProcessQuestAuditTask::dispatch($id, $token)->onConnection('quest-audits')->onQueue('quest-audits');
+            }
+        }
+    }
+
+    public function process(int $id, string $token): void
+    {
+        $task = DB::transaction(function () use ($id, $token): ?object {
+            $task = DB::table('quest_audit_tasks')->where('id', $id)->lockForUpdate()->first();
+            if ($task === null || $task->token !== $token || $task->status !== 'queued') {
+                return null;
+            }
+            $run = DB::table('quest_audit_batches')->where('id', $task->batch_id)->first();
+            if ($run === null || in_array($run->status, ['completed', 'ready', 'stale', 'cancelled'], true)) {
+                return null;
+            }
+            DB::table('quest_audit_tasks')->where('id', $id)->update(['status' => 'running', 'attempts' => $task->attempts + 1, 'lease_until' => now()->addSeconds(75), 'updated_at' => now()]);
+
+            return DB::table('quest_audit_tasks')->find($id);
+        });
+        if ($task === null) {
+            return;
+        }
+        $run = DB::table('quest_audit_batches')->find($task->batch_id);
+        try {
+            if ($run->config_hash !== app(QuestSafetyService::class)->configHash() || (int) $run->analyzer_version !== QuestSafetyAnalyzer::VERSION) {
+                $this->stale($run, 'Zmieniono konfigurację lub wersję audytora.');
+
+                return;
+            }
+            match ($task->kind) {
+                'prepare' => $this->prepare($run, $task),
+                'snapshot_read' => $this->capture($run, $task),
+                'snapshot_verify' => $this->verify($run, $task),
+                'snapshot_finish' => $this->finishSnapshot($run, $task),
+                'analyze' => $this->analyze($run, $task),
+                'repair_finish' => $this->finishRepair($run, $task),
+                'repair_compare' => $this->compareRepair($run, $task),
+                default => throw new \LogicException('Nieznany rodzaj zadania audytu.'),
+            };
+        } catch (ValidationException $e) {
+            // A changed generation is not a transient SQL failure and must never publish a mixed snapshot.
+            $snapshot = $run->kind === 'snapshot' ? $run : ($run->snapshot_id ? DB::table('quest_audit_batches')->find($run->snapshot_id) : null);
+            if ($snapshot !== null && ! $this->snapshots->isCurrent($this->connection($run->world), $snapshot)) {
+                $this->stale($run, 'Dane świata uległy zmianie.');
+            } else {
+                $this->fail($task->id, $token, implode(' ', \Illuminate\Support\Arr::flatten($e->errors())), false);
+            }
+        } catch (Throwable $e) {
+            $this->fail($task->id, $token, $e->getMessage(), true);
+            report($e);
+        }
+        $this->advance($run->id);
+        $this->dispatch($run->id);
+    }
+
+    /** Token + lease fence every durable checkpoint against late or duplicate delivery. */
+    private function save(object $task, callable $write, bool $done = true, ?array $cursor = null): bool
+    {
+        return DB::transaction(function () use ($task, $write, $done, $cursor): bool {
+            $row = DB::table('quest_audit_tasks')->where('id', $task->id)->lockForUpdate()->first();
+            if ($row === null || $row->token !== $task->token || $row->status !== 'running' || ($row->lease_until !== null && now()->greaterThan($row->lease_until))) {
+                return false;
+            }
+            $write();
+            DB::table('quest_audit_tasks')->where('id', $task->id)->update(['status' => $done ? 'completed' : 'pending', 'cursor' => $cursor === null ? $row->cursor : json_encode($cursor, JSON_THROW_ON_ERROR), 'lease_until' => null, 'token' => null, 'error' => null, 'attempts' => 0, 'updated_at' => now()]);
+
+            return true;
+        });
+    }
+
+    private function prepare(object $run, object $task): void
+    {
+        $context = json_decode($run->context, true, flags: JSON_THROW_ON_ERROR);
+        $connection = $this->connection($run->world);
+        $sequence = $this->snapshots->sequence($connection);
+        $snapshot = DB::table('quest_audit_batches')->where('world', $run->world)->where('kind', 'snapshot')->where('status', 'ready')->where('source_sequence', $sequence)->where('context->epoch', $this->snapshots->epoch($connection))->where('config_hash', $run->config_hash)->where('analyzer_version', $run->analyzer_version)->latest('created_at')->first();
+        if ($snapshot === null) {
+            $snapshot = DB::transaction(function () use ($run, $connection): object {
+                $snapshot = $this->create($run->world, 'snapshot', 'snapshot:'.$run->world, []);
+                if (! DB::table('quest_audit_tasks')->where('batch_id', $snapshot->id)->exists()) {
+                    $meta = $this->snapshots->initialize($connection);
+                    DB::table('quest_audit_batches')->where('id', $snapshot->id)->update(['source_sequence' => $meta['sequence'], 'context' => json_encode($meta, JSON_THROW_ON_ERROR), 'status' => 'capturing']);
+                    foreach ($meta['tables'] as $name => $descriptor) {
+                        $this->task($snapshot->id, 'read:'.$name, 'snapshot_read', $descriptor);
+                        $this->task($snapshot->id, 'verify:'.$name, 'snapshot_verify', $descriptor, 'blocked');
+                    }
+                    $this->task($snapshot->id, 'snapshot-finish', 'snapshot_finish', [], 'blocked');
+                }
+
+                return DB::table('quest_audit_batches')->find($snapshot->id);
+            });
+            DB::table('quest_audit_batches')->where('id', $run->id)->update(['snapshot_id' => $snapshot->id, 'status' => 'waiting_snapshot']);
+            $this->save($task, fn () => null, false);
+            DB::table('quest_audit_tasks')->where('id', $task->id)->where('status', 'pending')->update(['status' => 'blocked']);
+            $this->dispatch($snapshot->id);
+
+            return;
+        }
+        $connection->transaction(function () use ($connection, $snapshot, $run): void {
+            $connection->table('quest_safety_state')->where('id', 1)->lockForUpdate()->first();
+            $this->snapshots->assertCurrent($connection, $snapshot);
+            $connection->table('quest_safety_state')->where('id', 1)->update(['source_hash' => $snapshot->source_hash, 'config_hash' => $run->config_hash, 'analyzer_version' => $run->analyzer_version, 'is_dirty' => false, 'requested_at' => now()]);
+        });
+        if ($run->kind === 'repair') {
+            $plan = QuestRepairPlan::query()->findOrFail($context['plan_id']);
+            if ($plan->status !== 'testing' || $plan->revision !== (int) $context['plan_revision'] || $plan->source_hash !== $snapshot->source_hash) {
+                $this->stale($run, 'Plan lub dane zmieniły się przed symulacją.');
+
+                return;
+            }
+            $world = $this->snapshots->world($snapshot->id);
+            $operations = app(RepairPlanner::class)->select($plan->groups, $plan->selected ?? []);
+            $projection = app(RepairProjection::class)->apply($world, $operations);
+            $quests = [$plan->quest_id => true];
+            foreach (array_keys($world->data['quests']) as $quest) {
+                if (array_intersect($world->relatedDialogs($quest), $projection['dialog_ids']) !== []) {
+                    $quests[$quest] = true;
+                }
+            }
+            $this->save($task, function () use ($run, $snapshot, $quests, $projection, $operations): void {
+                DB::table('quest_audit_batches')->where('id', $run->id)->update(['snapshot_id' => $snapshot->id, 'source_sequence' => $snapshot->source_sequence, 'source_hash' => $snapshot->source_hash, 'status' => 'analyzing']);
+                $this->snapshots->write($run->id, 'repair-projection', ['changes' => $projection['changes'], 'operations_hash' => hash('sha256', json_encode($operations, JSON_THROW_ON_ERROR))]);
+                foreach (array_keys($quests) as $quest) {
+                    foreach (['before', 'after'] as $variant) {
+                        $this->task($run->id, $variant.':'.$quest, 'analyze', ['quest_id' => $quest, 'variant' => $variant]);
+                    }
+                    $this->task($run->id, 'compare:'.$quest, 'repair_compare', ['quest_id' => $quest], 'blocked');
+                }
+                $this->task($run->id, 'repair-finish', 'repair_finish', [], 'blocked');
+            });
+        } else {
+            $this->save($task, function () use ($run, $snapshot, $context, $connection): void {
+                DB::table('quest_audit_batches')->where('id', $run->id)->update(['snapshot_id' => $snapshot->id, 'source_sequence' => $snapshot->source_sequence, 'source_hash' => $snapshot->source_hash, 'status' => 'analyzing']);
+                foreach (DB::table('quest_audit_parts')->where('batch_id', $snapshot->id)->where('part_key', 'table:quests')->orderBy('ordinal')->cursor() as $part) {
+                    foreach (json_decode($part->payload, true, flags: JSON_THROW_ON_ERROR) as $quest) {
+                        $id = (int) $quest['id'];
+                        if (($context['quest_id'] ?? null) !== null && $context['quest_id'] !== $id) {
+                            continue;
+                        }
+                        $old = $connection->table('quest_safety_reports')->where('quest_id', $id)->first();
+                        if (! ($context['force'] ?? false) && $old !== null && $old->source_hash === $snapshot->source_hash && $old->config_hash === $run->config_hash && (int) $old->analyzer_version === (int) $run->analyzer_version && $old->status !== 'failed') {
+                            continue;
+                        }
+                        $this->task($run->id, 'audit:'.$id, 'analyze', ['quest_id' => $id, 'variant' => 'audit']);
+                    }
+                }
+            });
+        }
+    }
+
+    private function capture(object $run, object $task): void
+    {
+        $connection = $this->connection($run->world);
+        $this->snapshots->assertCurrent($connection, $run);
+        $descriptor = json_decode($task->context, true, flags: JSON_THROW_ON_ERROR);
+        $cursor = json_decode($task->cursor ?? '{}', true, flags: JSON_THROW_ON_ERROR);
+        $page = $this->snapshots->page($connection, $descriptor, $cursor);
+        if ($page['rows'] === [] && ($cursor['rows'] ?? 0) < $descriptor['count']) {
+            throw ValidationException::withMessages(['snapshot' => 'Liczba rekordów snapshotu zmieniła się.']);
+        }
+        $this->snapshots->assertCurrent($connection, $run);
+        $done = $page['cursor']['rows'] >= $descriptor['count'];
+        $this->save($task, function () use ($run, $descriptor, $cursor, $page): void {
+            DB::table('quest_audit_parts')->updateOrInsert(['batch_id' => $run->id, 'part_key' => 'table:'.$descriptor['table'], 'ordinal' => (int) ($cursor['page'] ?? 0)], ['payload' => $page['json'], 'hash' => hash('sha256', $page['json']), 'bytes' => strlen($page['json']), 'meta' => json_encode(['cursor' => $cursor, 'count' => count($page['rows'])], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
+        }, $done, $page['cursor']);
+    }
+
+    private function verify(object $run, object $task): void
+    {
+        $connection = $this->connection($run->world);
+        $this->snapshots->assertCurrent($connection, $run);
+        $descriptor = json_decode($task->context, true, flags: JSON_THROW_ON_ERROR);
+        $cursor = json_decode($task->cursor ?? '{}', true, flags: JSON_THROW_ON_ERROR);
+        $ordinal = (int) ($cursor['page'] ?? 0);
+        $part = DB::table('quest_audit_parts')->where('batch_id', $run->id)->where('part_key', 'table:'.$descriptor['table'])->where('ordinal', $ordinal)->first();
+        if ($part === null) {
+            $this->save($task, fn () => null);
+
+            return;
+        }
+        $meta = json_decode($part->meta, true, flags: JSON_THROW_ON_ERROR);
+        $page = $this->snapshots->page($connection, $descriptor, $meta['cursor']);
+        if (! hash_equals($part->hash, hash('sha256', $page['json']))) {
+            $this->stale($run, 'Zawartość tabeli '.$descriptor['table'].' zmieniła się podczas weryfikacji.');
+
+            return;
+        }
+        $this->save($task, fn () => null, $page['cursor']['rows'] >= $descriptor['count'], ['page' => $ordinal + 1, 'rows' => $page['cursor']['rows']]);
+    }
+
+    private function finishSnapshot(object $run, object $task): void
+    {
+        $connection = $this->connection($run->world);
+        $context = json_decode($run->context, true, flags: JSON_THROW_ON_ERROR);
+        $connection->transaction(function () use ($run, $task, $connection, $context): void {
+            $connection->table('quest_safety_state')->where('id', 1)->lockForUpdate()->first();
+            $this->snapshots->assertCurrent($connection, $run);
+            foreach (WorldLoader::TABLES as $table) {
+                $present = $connection->getSchemaBuilder()->hasTable($table);
+                if ($present !== isset($context['tables'][$table]) || ($present && $connection->getSchemaBuilder()->getColumnListing($table) !== $context['tables'][$table]['columns'])) {
+                    throw ValidationException::withMessages(['snapshot' => 'Schemat świata uległ zmianie podczas snapshotu.']);
+                }
+            }
+            $hash = hash_init('sha256');
+            hash_update($hash, json_encode([$context['tables'], $context['missing'], $context['default_respawn']], JSON_THROW_ON_ERROR));
+            foreach (DB::table('quest_audit_parts')->where('batch_id', $run->id)->select(['part_key', 'ordinal', 'hash'])->orderBy('part_key')->orderBy('ordinal')->cursor() as $part) {
+                hash_update($hash, $part->part_key.':'.$part->ordinal.':'.$part->hash);
+            }
+            $fingerprint = hash_final($hash);
+            $saved = $this->save($task, function () use ($run, $fingerprint): void {
+                DB::table('quest_audit_batches')->where('id', $run->id)->update(['source_hash' => $fingerprint, 'status' => 'ready', 'active_key' => null, 'finished_at' => now(), 'updated_at' => now()]);
+            });
+            if ($saved) {
+                $connection->table('quest_safety_state')->where('id', 1)->update(['source_hash' => $fingerprint, 'config_hash' => $run->config_hash, 'analyzer_version' => $run->analyzer_version, 'is_dirty' => false, 'requested_at' => now()]);
+            }
+        });
+        foreach (DB::table('quest_audit_batches')->where('snapshot_id', $run->id)->where('status', 'waiting_snapshot')->pluck('id') as $id) {
+            $this->advance($id);
+            $this->dispatch($id);
+        }
+    }
+
+    private function analyze(object $run, object $task): void
+    {
+        $snapshot = DB::table('quest_audit_batches')->find($run->snapshot_id);
+        $this->snapshots->assertCurrent($this->connection($run->world), $snapshot);
+        $world = $this->snapshots->world($run->snapshot_id);
+        $context = json_decode($task->context, true, flags: JSON_THROW_ON_ERROR);
+        if ($context['variant'] === 'after') {
+            $runContext = json_decode($run->context, true, flags: JSON_THROW_ON_ERROR);
+            $plan = QuestRepairPlan::query()->findOrFail($runContext['plan_id']);
+            if ($plan->status !== 'testing' || $plan->revision !== (int) $runContext['plan_revision']) {
+                $this->stale($run, 'Plan został zmieniony.');
+
+                return;
+            }
+            $world = app(RepairProjection::class)->apply($world, app(RepairPlanner::class)->select($plan->groups, $plan->selected ?? []))['world'];
+        }
+        $checkpoint = $this->snapshots->read($run->id, 'checkpoint:'.$task->id) ?? [];
+        $settings = [...config('quest_safety', []), 'checkpointed' => true, 'max_seconds' => config('quest_safety.max_total_seconds', 300), 'slice_seconds' => config('quest_safety.slice_seconds', 5), 'slice_states' => config('quest_safety.slice_states', 500)];
+        if (($checkpoint['stage'] ?? 'search') === 'search') {
+            $result = app(QuestSafetyAnalyzer::class)->analyze($world, $context['quest_id'], $settings, [], $checkpoint);
+            if ($result['paused'] ?? false) {
+                $this->save($task, fn () => $this->snapshots->write($run->id, 'checkpoint:'.$task->id, $result['checkpoint']), false, $result['metrics']);
+
+                return;
+            }
+            $this->save($task, fn () => $this->snapshots->write($run->id, 'checkpoint:'.$task->id, ['stage' => 'spatial', 'search_report' => $result, 'spatial' => []]), false, ['stage' => 'spatial']);
+
+            return;
+        }
+        $result = $checkpoint['search_report'];
+        $dialogs = $world->relatedDialogs($context['quest_id']);
+        $spatial = app(SpatialAudit::class)->inspect($world, $context['quest_id'], $dialogs, $settings, $checkpoint['spatial'] ?? []);
+        if ($spatial['paused'] ?? false) {
+            $this->save($task, fn () => $this->snapshots->write($run->id, 'checkpoint:'.$task->id, ['stage' => 'spatial', 'search_report' => $result, 'spatial' => $spatial['checkpoint']]), false, ['stage' => 'spatial', 'probes' => count($spatial['checkpoint']['probes'])]);
+
+            return;
+        }
+        $exchange = app(ExchangeRiskAudit::class)->inspect($world, $context['quest_id'], $dialogs);
+        $result['issues'] = [...$result['issues'], ...$spatial['issues'], ...$exchange['issues']];
+        $result['uncertainty'] = array_values(array_unique([...$result['uncertainty'], ...$spatial['uncertainty'], ...$exchange['uncertainty']]));
+        if ($result['uncertainty'] !== [] && $result['status'] === 'analyzed') {
+            $result['status'] = 'conditional';
+            $result['complete'] = false;
+        }
+        if ($context['variant'] === 'audit') {
+            $this->snapshots->assertCurrent($this->connection($run->world), $snapshot);
+            $result = app(QuestSafetyService::class)->withMaps($world, $result);
+        }
+        $this->save($task, function () use ($run, $task, $result, $context, $dialogs): void {
+            if ($context['variant'] === 'audit' && ! app(QuestSafetyService::class)->persist($this->connection($run->world), $context['quest_id'], $run->source_hash, $run->config_hash, $dialogs, $result)) {
+                throw ValidationException::withMessages(['snapshot' => 'Raport dotyczy nieaktualnych danych.']);
+            }
+            $this->snapshots->write($run->id, 'result:'.$task->id, $result);
+            DB::table('quest_audit_parts')->where('batch_id', $run->id)->where('part_key', 'checkpoint:'.$task->id)->delete();
+        });
+    }
+
+    private function compareRepair(object $run, object $task): void
+    {
+        $context = json_decode($run->context, true, flags: JSON_THROW_ON_ERROR);
+        $plan = QuestRepairPlan::query()->findOrFail($context['plan_id']);
+        $meta = json_decode($task->context, true, flags: JSON_THROW_ON_ERROR);
+        $pair = [];
+        foreach (['before', 'after'] as $variant) {
+            $id = DB::table('quest_audit_tasks')->where('batch_id', $run->id)->where('task_key', $variant.':'.$meta['quest_id'])->where('status', 'completed')->value('id');
+            $pair[$variant] = $this->snapshots->read($run->id, 'result:'.$id);
+        }
+        $comparison = app(RepairWorkflow::class)->compareBatchedReports($plan, $meta['quest_id'], $pair['before'], $pair['after']);
+        $this->save($task, fn () => $this->snapshots->write($run->id, 'result:'.$task->id, $comparison));
+    }
+
+    private function finishRepair(object $run, object $task): void
+    {
+        $context = json_decode($run->context, true, flags: JSON_THROW_ON_ERROR);
+        $plan = QuestRepairPlan::query()->findOrFail($context['plan_id']);
+        if ($plan->revision !== (int) $context['plan_revision'] || $plan->status !== 'testing') {
+            $this->stale($run, 'Plan został zmieniony.');
+
+            return;
+        }
+        $snapshot = DB::table('quest_audit_batches')->find($run->snapshot_id);
+        $this->snapshots->assertCurrent($this->connection($run->world), $snapshot);
+        $results = [];
+        foreach (DB::table('quest_audit_tasks')->where('batch_id', $run->id)->where('kind', 'repair_compare')->get() as $analysis) {
+            $meta = json_decode($analysis->context, true, flags: JSON_THROW_ON_ERROR);
+            $results[$meta['quest_id']] = $this->snapshots->read($run->id, 'result:'.$analysis->id);
+        }
+        $projection = $this->snapshots->read($run->id, 'repair-projection');
+        $this->save($task, function () use ($plan, $run, $results, $projection): void {
+            app(RepairWorkflow::class)->finishBatchedSimulation($plan, $results, $projection, $run->id);
+        });
+    }
+
+    public function advance(string $id): void
+    {
+        $run = DB::table('quest_audit_batches')->find($id);
+        if ($run === null || in_array($run->status, ['completed', 'ready', 'stale', 'cancelled'], true)) {
+            return;
+        }
+        $snapshot = $run->kind === 'snapshot' ? $run : ($run->snapshot_id ? DB::table('quest_audit_batches')->find($run->snapshot_id) : null);
+        if ($snapshot !== null && ! $this->snapshots->isCurrent($this->connection($run->world), $snapshot)) {
+            $this->stale($run, 'Dane świata uległy zmianie. Zleć nowy audyt.');
+
+            return;
+        }
+        if ($run->status === 'waiting_snapshot') {
+            $snapshot = DB::table('quest_audit_batches')->find($run->snapshot_id);
+            if ($snapshot !== null && $snapshot->status === 'ready') {
+                DB::table('quest_audit_tasks')->where('batch_id', $id)->where('kind', 'prepare')->where('status', 'blocked')->update(['status' => 'pending', 'updated_at' => now()]);
+            } elseif ($snapshot !== null && in_array($snapshot->status, ['stale', 'cancelled'], true)) {
+                $this->stale($run, 'Snapshot został unieważniony. Zleć nowy audyt.');
+
+                return;
+            }
+        }
+        if ($run->kind === 'snapshot') {
+            if (! DB::table('quest_audit_tasks')->where('batch_id', $id)->where('kind', 'snapshot_read')->where('status', '!=', 'completed')->exists()) {
+                DB::table('quest_audit_tasks')->where('batch_id', $id)->where('kind', 'snapshot_verify')->where('status', 'blocked')->update(['status' => 'pending', 'updated_at' => now()]);
+            }
+            if (! DB::table('quest_audit_tasks')->where('batch_id', $id)->whereIn('kind', ['snapshot_read', 'snapshot_verify'])->where('status', '!=', 'completed')->exists()) {
+                DB::table('quest_audit_tasks')->where('batch_id', $id)->where('kind', 'snapshot_finish')->where('status', 'blocked')->update(['status' => 'pending', 'updated_at' => now()]);
+            }
+        } elseif ($run->kind === 'repair') {
+            foreach (DB::table('quest_audit_tasks')->where('batch_id', $id)->where('kind', 'repair_compare')->where('status', 'blocked')->get() as $comparison) {
+                $context = json_decode($comparison->context, true, flags: JSON_THROW_ON_ERROR);
+                if (DB::table('quest_audit_tasks')->where('batch_id', $id)->whereIn('task_key', ['before:'.$context['quest_id'], 'after:'.$context['quest_id']])->where('status', 'completed')->count() === 2) {
+                    DB::table('quest_audit_tasks')->where('id', $comparison->id)->where('status', 'blocked')->update(['status' => 'pending', 'updated_at' => now()]);
+                }
+            }
+            if (! DB::table('quest_audit_tasks')->where('batch_id', $id)->whereIn('kind', ['prepare', 'analyze', 'repair_compare'])->where('status', '!=', 'completed')->exists()) {
+                DB::table('quest_audit_tasks')->where('batch_id', $id)->where('kind', 'repair_finish')->where('status', 'blocked')->update(['status' => 'pending', 'updated_at' => now()]);
+            }
+        }
+        if (! DB::table('quest_audit_tasks')->where('batch_id', $id)->where('status', '!=', 'completed')->exists()) {
+            DB::table('quest_audit_batches')->where('id', $id)->update(['status' => 'completed', 'active_key' => null, 'finished_at' => now(), 'updated_at' => now()]);
+        } elseif (DB::table('quest_audit_tasks')->where('batch_id', $id)->where('status', 'failed')->exists()) {
+            DB::table('quest_audit_batches')->where('id', $id)->update(['status' => 'failed', 'updated_at' => now()]);
+        }
+    }
+
+    private function stale(object $run, string $reason): void
+    {
+        DB::table('quest_audit_batches')->where('id', $run->id)->update(['status' => 'stale', 'active_key' => null, 'error' => $reason, 'finished_at' => now(), 'updated_at' => now()]);
+        DB::table('quest_audit_tasks')->where('batch_id', $run->id)->where('status', '!=', 'completed')->update(['status' => 'cancelled', 'token' => null, 'lease_until' => null, 'updated_at' => now()]);
+        if ($run->kind === 'repair') {
+            $c = json_decode($run->context, true, flags: JSON_THROW_ON_ERROR);
+            app(RepairWorkflow::class)->failed($c['plan_id'], $c['plan_revision']);
+        }
+    }
+
+    public function fail(int $id, string $token, string $error, bool $retry = true): void
+    {
+        $task = DB::table('quest_audit_tasks')->find($id);
+        if ($task === null || $task->token !== $token || ! in_array($task->status, ['running', 'queued'], true)) {
+            return;
+        }
+        DB::table('quest_audit_tasks')->where('id', $id)->where('token', $token)->update(['status' => $retry && $task->attempts < 3 ? 'pending' : 'failed', 'token' => null, 'lease_until' => null, 'error' => mb_substr($error, 0, 5000), 'updated_at' => now()]);
+        $this->advance($task->batch_id);
+    }
+
+    public function resume(string $id, bool $manual = false): void
+    {
+        $run = DB::table('quest_audit_batches')->find($id);
+        abort_if($run === null, 404);
+        if (in_array($run->status, ['completed', 'ready', 'stale', 'cancelled'], true)) {
+            return;
+        }
+        if ($manual) {
+            DB::table('quest_audit_tasks')->where('batch_id', $id)->where('status', 'failed')->update(['status' => 'pending', 'attempts' => 0, 'token' => null, 'updated_at' => now()]);
+            DB::table('quest_audit_batches')->where('id', $id)->where('status', 'failed')->update(['status' => 'pending']);
+        }
+        $this->advance($id);
+        $this->dispatch($id);
+    }
+
+    public function recover(): void
+    {
+        foreach (DB::table('quest_audit_tasks')->where('status', 'running')->where('lease_until', '<', now())->limit(100)->get() as $task) {
+            try {
+                $this->fail($task->id, $task->token, 'Przerwano workera; wznowiono od ostatniego checkpointu.');
+            } catch (Throwable $e) {
+                report($e);
+            }
+        }
+        DB::table('quest_audit_tasks')->where('status', 'queued')->where('dispatched_at', '<', now()->subMinutes(5))->update(['status' => 'pending', 'token' => null, 'updated_at' => now()]);
+        foreach (DB::table('quest_audit_batches')->whereNotIn('status', ['completed', 'ready', 'stale', 'cancelled'])->orderBy('updated_at')->orderBy('id')->limit(100)->pluck('id') as $id) {
+            try {
+                $this->advance($id);
+            } catch (Throwable $e) {
+                report($e);
+            } finally {
+                DB::table('quest_audit_batches')->where('id', $id)->update(['updated_at' => now()]);
+            }
+        }
+        $this->dispatch();
+    }
+
+    public function progress(string $id): array
+    {
+        $run = DB::table('quest_audit_batches')->find($id);
+        abort_if($run === null, 404);
+        $tasks = DB::table('quest_audit_tasks')->where('batch_id', $id)->get(['id', 'task_key', 'kind', 'status', 'cursor', 'attempts', 'error', 'context']);
+
+        return ['id' => $id, 'world' => $run->world, 'kind' => $run->kind, 'status' => $run->status, 'error' => $run->error, 'snapshot_id' => $run->snapshot_id, 'done' => $tasks->where('status', 'completed')->count(), 'total' => $tasks->count(), 'failed' => $tasks->where('status', 'failed')->count(), 'tasks' => $tasks->map(fn ($t) => [...(array) $t, 'cursor' => json_decode($t->cursor ?? '{}', true, flags: JSON_THROW_ON_ERROR)])->all()];
+    }
+
+    public function latest(string $world): array
+    {
+        return DB::table('quest_audit_batches')->where('world', $world)->whereIn('kind', ['audit', 'repair'])->latest('created_at')->limit(5)->get()->map(function ($run): array {
+            $progress = $this->progress($run->id);
+            $progress['snapshot'] = $run->snapshot_id ? $this->progress($run->snapshot_id) : null;
+
+            return $progress;
+        })->all();
+    }
+
+    public function prune(): void
+    {
+        $referenced = DB::table('quest_audit_batches')->whereNotIn('status', ['completed', 'ready', 'stale', 'cancelled'])->whereNotNull('snapshot_id')->pluck('snapshot_id');
+        $latest = DB::table('quest_audit_batches')->where('kind', 'snapshot')->where('status', 'ready')->selectRaw('MAX(created_at) as latest, world')->groupBy('world')->get();
+        $protected = [];
+        foreach ($latest as $row) {
+            $protected = [...$protected, ...DB::table('quest_audit_batches')->where('world', $row->world)->where('kind', 'snapshot')->where('created_at', $row->latest)->where('status', 'ready')->pluck('id')];
+        }
+        DB::table('quest_audit_batches')->whereIn('status',['completed', 'ready', 'stale', 'cancelled'])->where('created_at','<',now()->subDays(7))->whereNotIn('id',[...$referenced, ...$protected])->delete();
+    }
+}

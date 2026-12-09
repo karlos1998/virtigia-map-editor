@@ -4,6 +4,7 @@ import { Link,router,useForm } from '@inertiajs/vue3';
 import { route } from 'ziggy-js';
 import type { QuestSafety } from '@/Resources/QuestSafety.resource';
 import QuestSafetyIssue from '@/Components/QuestSafetyIssue.vue';
+import QuestAuditProgress from '@/Components/QuestAuditProgress.vue';
 const props=defineProps<{safety:QuestSafety;questId?:number;dialogId?:number}>();
 const emit=defineEmits<{focusNode:[id:number]}>();
 const form=useForm({});
@@ -19,6 +20,7 @@ const scan=()=>form.post(props.questId?route('quests.safety.scan',{quest:props.q
             <div class="flex flex-wrap gap-2"><Button label="Zleć pełny audyt" icon="pi pi-search" :disabled="!safety.available" :loading="form.processing" @click="scan" /><Button label="Odśwież wyniki" text icon="pi pi-refresh" @click="router.reload({preserveScroll:true})" /></div>
         </div>
         <p>Analiza obejmuje stan gracza, dialogi, przedmioty, kolizje, NPC, skierowane przejścia i próby wznowienia po zdarzeniach. Znalezienie poprawnej solucji nie oznacza braku blokad.</p>
+        <QuestAuditProgress :batches="safety.batches??[]" />
         <Message v-if="!safety.available" severity="warn" :closable="false">Brak tabel audytu w tym świecie. Wymagana migracja remote.</Message>
         <Message v-else-if="!safety.reports.length" severity="info" :closable="false">Nie ma jeszcze raportu. Zleć audyt; brak wyniku nie oznacza poprawności.</Message>
         <p v-if="form.wasSuccessful" role="status">Zlecono analizę w tle. Raport odświeży się po wykonaniu zadania w kolejce.</p>

@@ -46,10 +46,17 @@ class QuestRepairWorkflowTest extends TestCase
         DB::table('quests')->insert(['id' => 1, 'name' => 'Test']);
         DB::table('dialogs')->insert(['id' => 1, 'name' => 'Alchemik']);
         (require database_path('migrations/remote/2026_12_09_164418_create_quest_safety_audit_tables.php'))->up();
+        Schema::table('quest_safety_state', function (Blueprint $t): void {
+            $t->unsignedBigInteger('change_sequence')->default(0);
+            $t->uuid('world_epoch')->nullable();
+        });
         $this->snapshot = new WorldSnapshot(require __DIR__.'/../Fixtures/quest-repair-world.php');
         $this->owner = User::factory()->create(['roles' => ['admin'], 'permissions' => ['world.write']]);
         $this->mock(WorldLoader::class, function (MockInterface $mock): void {
             $mock->shouldReceive('load')->andReturnUsing(fn () => $this->snapshot);
+        });
+        $this->partialMock(\App\Services\QuestSafety\SnapshotRepository::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('world')->andReturnUsing(fn () => $this->snapshot);
         });
         $this->mock(AiChangeSetService::class, function (MockInterface $mock): void {
             $mock->shouldReceive('validateOperations')->andReturn(['valid' => true, 'errors' => [], 'warnings' => []]);
@@ -60,6 +67,7 @@ class QuestRepairWorkflowTest extends TestCase
         DB::table('quest_safety_reports')->insert(['quest_id' => 1, 'source_hash' => $this->snapshot->data['hash'], 'config_hash' => app(QuestSafetyService::class)->configHash(), 'analyzer_version' => QuestSafetyAnalyzer::VERSION, 'status' => $report['status'], 'dialog_ids' => '[1]', 'report' => json_encode($report, JSON_THROW_ON_ERROR), 'checked_at' => now()]);
         DB::table('quest_safety_state')->insert(['id' => 1, 'source_hash' => $this->snapshot->data['hash'], 'config_hash' => app(QuestSafetyService::class)->configHash(), 'analyzer_version' => QuestSafetyAnalyzer::VERSION, 'requested_at' => now(), 'is_dirty' => false]);
         DB::table('quest_safety_issues')->insert(['id' => 1, 'quest_id' => 1, 'dialog_id' => 1, 'fingerprint' => $this->issue['fingerprint'], 'code' => $this->issue['code'], 'certainty' => 'confirmed_in_model', 'severity' => 'error', 'status' => 'new', 'is_present' => true, 'payload' => json_encode($this->issue, JSON_THROW_ON_ERROR), 'first_seen_at' => now(), 'last_seen_at' => now()]);
+        DB::table('quest_audit_batches')->insert(['id' => (string) \Illuminate\Support\Str::uuid(), 'world' => 'retro', 'kind' => 'snapshot', 'status' => 'ready', 'source_hash' => str_repeat('a', 64), 'config_hash' => app(QuestSafetyService::class)->configHash(), 'analyzer_version' => QuestSafetyAnalyzer::VERSION, 'source_sequence' => 0, 'context' => json_encode(['connection' => DB::connection()->getName()]), 'created_at' => now(), 'updated_at' => now()]);
     }
 
     protected function tearDown(): void
@@ -81,8 +89,18 @@ class QuestRepairWorkflowTest extends TestCase
         $plan = $this->plan();
         $plan = $workflow->requestSimulation($this->owner, $plan, $plan->revision, ['atomic-exchange']);
         $workflow->simulate($plan->id, $plan->revision);
+        $this->drainRepair();
 
         return $plan->fresh();
+    }
+
+    private function drainRepair(): void
+    {
+        $count = 0;
+        while ($task = DB::table('quest_audit_tasks')->where('status', 'queued')->orderBy('id')->first()) {
+            app(\App\Services\QuestSafety\AuditBatches::class)->process($task->id, $task->token);
+            $this->assertLessThan(200, ++$count);
+        }
     }
 
     public function test_create_simulate_and_approve_produce_a_guarded_draft_without_world_writes(): void
@@ -142,6 +160,7 @@ class QuestRepairWorkflowTest extends TestCase
         $plan = $workflow->revise($this->owner, $plan, 1, $groups);
         $plan = $workflow->requestSimulation($this->owner, $plan, $plan->revision, ['atomic-exchange']);
         $workflow->simulate($plan->id, $plan->revision);
+        $this->drainRepair();
         $plan = $workflow->approve($this->owner, $plan->fresh(), $plan->revision, true, 'Oceniono wybrany pakiet.');
         $draft = AiChangeSet::query()->first();
         $this->assertCount(1, $draft->operations);

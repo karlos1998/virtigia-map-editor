@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import AppLayout from '@/layout/AppLayout.vue';
+import QuestAuditProgress from '@/Components/QuestAuditProgress.vue';
 import { Link,router,useForm } from '@inertiajs/vue3';
 import { route } from 'ziggy-js';
 import type { SafetyIssue } from '@/Resources/QuestSafety.resource';
 import QuestSafetyIssue from '@/Components/QuestSafetyIssue.vue';
-const props=defineProps<{available:boolean;issues:{data:(SafetyIssue&{quest_name:string;dialog_name:string|null})[];links:{url:string|null;label:string;active:boolean}[];total:number}|null;filters:Record<string,string|number>;codes:string[];state:unknown}>();
+const props=defineProps<{available:boolean;issues:{data:(SafetyIssue&{quest_name:string;dialog_name:string|null})[];links:{url:string|null;label:string;active:boolean}[];total:number}|null;filters:Record<string,string|number>;codes:string[];state:unknown;batches?:import('@/Resources/QuestAuditBatch.resource').QuestAuditBatch[]}>();
 const filters=useForm({quest_id:props.filters.quest_id??null,dialog_id:props.filters.dialog_id??null,status:props.filters.status??null,certainty:props.filters.certainty??null,code:props.filters.code??null});
 const scan=useForm({});
 const statuses=[{label:'Aktywne (nowe i potwierdzone)',value:null},{label:'Nowe',value:'new'},{label:'Potwierdzone',value:'confirmed'},{label:'Świadomy wyjątek',value:'intentional'},{label:'Fałszywy alarm',value:'false_positive'},{label:'Naprawione',value:'resolved'},{label:'Wszystkie',value:'all'}];
@@ -28,6 +29,7 @@ const certainties=[{label:'Każda pewność',value:null},{label:'Potwierdzone w 
             </form>
             <p v-if="Object.keys(filters.errors).length" role="alert">{{Object.values(filters.errors).join(' ')}}</p>
         </div>
+        <div class="card"><QuestAuditProgress :batches="batches??[]" /></div>
         <div v-if="issues" class="card flex flex-col gap-4">
             <p role="status">Wyników: {{issues.total}}</p>
             <p v-if="!issues.data.length">Brak zgłoszeń pasujących do filtrów. Sprawdź również, czy audyt został wykonany.</p>

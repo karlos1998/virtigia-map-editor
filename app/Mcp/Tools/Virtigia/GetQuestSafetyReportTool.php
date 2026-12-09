@@ -14,7 +14,7 @@ class GetQuestSafetyReportTool extends VirtigiaTool
     {
         $data = $request->validate(['world' => ['nullable', 'string'], 'quest_id' => ['required_without:dialog_id', 'prohibits:dialog_id', 'integer', 'min:1'], 'dialog_id' => ['required_without:quest_id', 'prohibits:quest_id', 'integer', 'min:1']]);
         $world = $this->worlds->use($data['world'] ?? null);
-        $result = $this->safety->inspect((new \App\Models\Quest)->getConnection(), $data['quest_id'] ?? null, $data['dialog_id'] ?? null);
+        $result = $this->safety->inspect((new \App\Models\Quest)->getConnection(), $data['quest_id'] ?? null, $data['dialog_id'] ?? null, $world);
 
         return \Laravel\Mcp\Response::structured(['world' => $world, ...$result]);
     }

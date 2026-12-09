@@ -8,14 +8,21 @@ class SpatialAudit
 {
     public function __construct(private readonly GridPathfinder $paths) {}
 
-    public function inspect(WorldSnapshot $world, int $questId, array $dialogs, array $settings = []): array
+    public function inspect(WorldSnapshot $world, int $questId, array $dialogs, array $settings = [], array $checkpoint = []): array
     {
+        $started = microtime(true);
+        $elapsed = (float) ($checkpoint['elapsed'] ?? 0);
+        $cache = $checkpoint['probes'] ?? [];
         $deadline = microtime(true) + (float) ($settings['max_spatial_seconds'] ?? 10);
         $probesUsed = 0;
         $navigator = new WorldNavigator($world, $this->paths);
         $entries = [];
         $issues = [];
-        $unknown = [];
+        $unknown = $checkpoint['unknown'] ?? [];
+        $canPause = fn () => ($settings['checkpointed'] ?? false) && $elapsed + microtime(true) - $started < (float) ($settings['max_seconds'] ?? 300);
+        $pause = function () use (&$cache, &$unknown, $navigator, $elapsed, $started): array {
+            return ['paused' => true, 'checkpoint' => ['probes' => $cache, 'unknown' => array_values(array_unique([...$unknown, ...array_keys($navigator->unknown)])), 'elapsed' => $elapsed + microtime(true) - $started]];
+        };
         foreach ($world->data['doors'] as $door) {
             $entries[$door['go_map_id']][] = ['map_id' => $door['go_map_id'], 'x' => $door['go_x'], 'y' => $door['go_y'], 'source' => 'door #'.$door['id']];
         }
@@ -33,8 +40,20 @@ class SpatialAudit
             $point = ['map_id' => $p['mapId'], 'x' => $p['x'], 'y' => $p['y'], 'source' => 'dialog node #'.$node['id']];
             $entries[$p['mapId']][] = $point;
             if (in_array($node['dialog_id'], $dialogs, true)) {
-                $map = $world->data['maps'][$p['mapId']] ?? [];
-                $probe = $this->paths->flood($map, $point, $navigator->blockers($p['mapId']));
+                $key = 'teleport:'.$node['id'];
+                if (! isset($cache[$key])) {
+                    if (microtime(true) > $deadline) {
+                        if ($canPause()) {
+                            return $pause();
+                        }$unknown[] = 'spatial_time_budget';
+
+                        continue;
+                    }
+                    $map = $world->map($p['mapId']);
+                    $probe = $this->paths->flood($map, $point, $navigator->blockers($p['mapId']));
+                    $cache[$key] = ['status' => $probe['status']];
+                }
+                $probe = $cache[$key];
                 if ($probe['status'] !== 'ready') {
                     $issues[] = $this->issue($questId, 'invalid_teleport_landing', $node['dialog_id'], $node['id'], null, $point,
                         'Teleport ląduje na zablokowanym polu albo poza znaną siatką mapy.', [['position' => $point, 'status' => $probe['status']]], 'suspected');
@@ -43,6 +62,9 @@ class SpatialAudit
         }
         foreach ($world->data['npcs'] as $npc) {
             if (microtime(true) > $deadline) {
+                if ($canPause()) {
+                    return $pause();
+                }
                 $unknown[] = 'spatial_time_budget';
                 break;
             }
@@ -51,21 +73,38 @@ class SpatialAudit
             }
             $locations = [];
             $anyReachable = false;
-            foreach ($npc['locations'] as $location) {
-                $map = $world->data['maps'][$location['map_id']] ?? [];
+            foreach ($npc['locations'] as $locationIndex => $location) {
+                $map = $world->map($location['map_id']);
                 if (($map['is_internal'] ?? false)) {
                     continue;
                 }
                 $probes = [];
                 $incomplete = false;
-                foreach ($entries[$location['map_id']] ?? [] as $entry) {
+                foreach ($entries[$location['map_id']] ?? [] as $entryIndex => $entry) {
+                    $key = 'npc:'.$npc['id'].':'.$locationIndex.':'.$entryIndex;
+                    if (isset($cache[$key])) {
+                        if ($cache[$key]['status'] === 'reachable') {
+                            $anyReachable = true;
+                            break;
+                        }
+                        $probes[] = $cache[$key];
+                        if ($cache[$key]['status'] !== 'blocked') {
+                            $incomplete = true;
+                        }
+
+continue;
+                    }
                     if (microtime(true) > $deadline || ++$probesUsed > (int) ($settings['max_spatial_probes'] ?? 2000)) {
+                        if ($canPause()) {
+                            return $pause();
+                        }
                         $unknown[] = 'spatial_probe_budget';
                         $incomplete = true;
                         break;
                     }
                     $route = $this->paths->find($map, $entry, $location, $navigator->blockers($location['map_id']), 1);
                     if ($route['status'] === 'reachable') {
+                        $cache[$key] = ['status' => 'reachable'];
                         $anyReachable = true;
                         break;
                     }
@@ -80,7 +119,11 @@ class SpatialAudit
                             $blockers[] = $id;
                         }
                     }
-                    $probes[] = ['entry' => $entry, 'status' => $route['status'], 'closest' => $route['closest'], 'blocking_npc_ids' => array_values(array_unique($blockers)), 'path_ignoring_npcs' => $withoutNpcs['path']];
+                    $cache[$key] = ['entry' => $entry, 'status' => $route['status'], 'closest' => $route['closest'], 'blocking_npc_ids' => array_values(array_unique($blockers)), 'path_ignoring_npcs' => $withoutNpcs['path']];
+                    $probes[] = $cache[$key];
+                }
+                if ($anyReachable) {
+                    break;
                 }
                 if ($probes === []) {
                     $unknown[] = 'no_known_entry:'.$location['map_id'];

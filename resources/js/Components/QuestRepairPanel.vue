@@ -3,6 +3,7 @@ import {computed,watch} from 'vue';
 import {Link,router,useForm} from '@inertiajs/vue3';
 import {route} from 'ziggy-js';
 import type {RepairPlanView} from '@/Resources/QuestRepairPlan.resource';
+import QuestAuditProgress from '@/Components/QuestAuditProgress.vue';
 const props=defineProps<RepairPlanView>();
 const form=useForm({revision:props.plan.revision,selected:props.plan.selected??props.plan.groups.filter(g=>g.operations.length).map(g=>g.id),accept_uncertainty:false,note:'',apply_confirmed:false});
 const labels:Record<string,string>={draft:'Wybór pakietów',testing:'Trwa symulacja',review:'Ocena symulacji',approved:'Zatwierdzony szkic',applied:'Zastosowano — oczekuje na audyt',reverted:'Cofnięto zastosowane zmiany',failed:'Symulacja nieukończona'};
@@ -19,6 +20,7 @@ const post=(name:string)=>form.post(route(name,{plan:props.plan.id}),{preserveSc
 <template>
     <section aria-label="Plan naprawy questa">
         <main class="flex flex-col gap-5">
+            <div v-if="batch" class="card"><QuestAuditProgress :batches="[batch]" /></div>
             <section class="card flex flex-col gap-3">
                 <h1 class="text-2xl font-bold">{{plan.title}}</h1>
                 <p>Plan #{{plan.id}} · {{plan.world}} · Quest #{{plan.quest_id}} · Wersja {{plan.revision}} · <strong>{{labels[plan.status]??plan.status}}</strong></p>

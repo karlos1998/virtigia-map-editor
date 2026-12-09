@@ -81,6 +81,8 @@ Route::middleware(['auth'])->group(function () {
                     Route::get('/dashboard', DashboardController::class)->name('dashboard');
                     Route::post('dialog-integrity/refresh', [\App\Http\Controllers\DialogIntegrityController::class, 'refresh'])->name('dialog-integrity.refresh');
                     Route::get('quest-safety', [\App\Http\Controllers\QuestSafetyController::class, 'index'])->name('quest-safety.index');
+                    Route::get('quest-audit-batches/{batch}', [\App\Http\Controllers\QuestAuditBatchController::class, 'progress'])->whereUuid('batch')->name('quest-audit-batches.progress');
+                    Route::post('quest-audit-batches/{batch}/resume', [\App\Http\Controllers\QuestAuditBatchController::class, 'resume'])->whereUuid('batch')->name('quest-audit-batches.resume');
                     Route::post('quest-safety/issues/{issue}/repair', [\App\Http\Controllers\QuestRepairPlanController::class, 'store'])->whereNumber('issue')->name('quest-repairs.store');
                     Route::get('quest-repairs/{plan}', [\App\Http\Controllers\QuestRepairPlanController::class, 'show'])->whereNumber('plan')->name('quest-repairs.show');
                     Route::post('quest-repairs/{plan}/simulate', [\App\Http\Controllers\QuestRepairPlanController::class, 'simulate'])->whereNumber('plan')->name('quest-repairs.simulate');

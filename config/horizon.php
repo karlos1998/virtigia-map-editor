@@ -198,6 +198,9 @@ return [
     */
 
     'defaults' => [
+        'quest-audits-supervisor' => [
+            'connection' => 'quest-audits', 'queue' => ['quest-audits'], 'balance' => false, 'maxProcesses' => 1, 'memory' => 512, 'tries' => 1, 'timeout' => 60, 'maxJobs' => 25, 'maxTime' => 3600, 'sleep' => 1, 'nice' => 10,
+        ],
         'asset-manager-supervisor' => [
             'connection' => 'asset-manager',
             'queue' => ['asset-manager'],
@@ -252,6 +255,7 @@ return [
 
     'environments' => [
         'production' => [
+            'quest-audits-supervisor' => [],
             'asset-manager-supervisor' => [],
             'world-template-updates-supervisor' => [],
             'default-supervisor' => [
@@ -265,6 +269,7 @@ return [
         ],
 
         'local' => [
+            'quest-audits-supervisor' => [],
             'asset-manager-supervisor' => [],
             'world-template-updates-supervisor' => [],
             'default-supervisor' => [

@@ -42,7 +42,8 @@ class QuestSafetyController extends Controller
 
         return Inertia::render('QuestSafety/Index', ['available' => true, 'issues' => $issues, 'filters' => $filters,
             'codes' => $connection->table('quest_safety_issues')->distinct()->orderBy('code')->pluck('code'),
-            'state' => $connection->table('quest_safety_state')->where('id', 1)->first()]);
+            'state' => $connection->table('quest_safety_state')->where('id', 1)->first(),
+            'batches' => app(\App\Services\QuestSafety\AuditBatches::class)->latest($this->world($request))]);
     }
 
     public function scan(Request $request): RedirectResponse
