@@ -210,11 +210,32 @@ class GameContentSearchService
     }
 
     /** @return array<string, mixed> */
+    public function baseNpcLoot(string $world, int $baseNpcId): array
+    {
+        $world = $this->worldService->use($world);
+        $npc = BaseNpc::query()->with(['loots' => fn ($query) => $query->withPivot('id')->orderBy('base_items.id')])->findOrFail($baseNpcId);
+
+        return [
+            'world' => $world,
+            'base_npc' => ['id' => $npc->id, 'name' => $npc->name, 'guaranteed_loot' => (bool) $npc->guaranteed_loot],
+            'loots' => $npc->loots->map(fn (BaseItem $item): array => [
+                'loot_id' => (int) $item->pivot->id,
+                'item_id' => $item->id,
+                'name' => $item->name,
+                'rarity' => $item->rarity,
+                'category' => $item->category?->value,
+                'destroy_on_level_gap' => (bool) $item->pivot->destroy_on_level_gap,
+            ])->all(),
+            'guidance' => 'destroy_on_level_gap is the stored per-NPC/item policy, not a suggestion or drop probability. false keeps rolled loot despite a player/NPC level gap; it does not guarantee a drop. To change it use update_base_npc_loot with base_npc_id, item_id, destroy_on_level_gap and expected_destroy_on_level_gap in data.',
+        ];
+    }
+
+    /** @return array<string, mixed> */
     public function baseItem(string $world, int $baseItemId): array
     {
         $world = $this->worldService->use($world);
         $baseItem = BaseItem::query()
-            ->with(['shops', 'baseNpcs:id,name,lvl,rank', 'usageView'])
+            ->with(['shops', 'baseNpcs' => fn ($query) => $query->select('base_npcs.id', 'name', 'lvl', 'rank')->withPivot('id'), 'usageView'])
             ->findOrFail($baseItemId);
 
         return [
@@ -244,6 +265,8 @@ class GameContentSearchService
                     ])->values()->all(),
                 'base_npc_loots' => $baseItem->baseNpcs->map(fn (BaseNpc $baseNpc): array => [
                     'id' => $baseNpc->id,
+                    'loot_id' => (int) $baseNpc->pivot->id,
+                    'destroy_on_level_gap' => (bool) $baseNpc->pivot->destroy_on_level_gap,
                     'name' => $baseNpc->name,
                     'level' => $baseNpc->lvl,
                     'rank' => $baseNpc->rank?->value,
@@ -723,6 +746,7 @@ class GameContentSearchService
                 'camera focus using existing NPC locations or coordinates',
                 'new maps from supplied PNG/JPEG graphics and exact row-major collision editing',
                 'new BaseNPC definitions from supplied PNG/GIF graphics and placed NPCs',
+                'get_base_npc_loot reads stored loot policies; update_base_npc_loot requires existing base_npc_id, item_id and boolean data.destroy_on_level_gap plus expected_destroy_on_level_gap; updates one relation with stale-state protection and guarded revert',
                 'update_base_npc with existing base_npc_id and data.guaranteed_loot plus required boolean expected_guaranteed_loot; changes only the global BaseNPC loot flag, with guarded apply and revert',
                 'BaseItems, shop inventory slots and BaseNPC loot membership',
                 'directed map transitions with coordinates, level ranges and required BaseItems',

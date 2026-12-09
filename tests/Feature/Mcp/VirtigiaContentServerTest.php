@@ -8,6 +8,7 @@ use App\Mcp\Tools\Virtigia\ApplyChangeSetTool;
 use App\Mcp\Tools\Virtigia\BrowseVisualReferencesTool;
 use App\Mcp\Tools\Virtigia\DraftChangeSetTool;
 use App\Mcp\Tools\Virtigia\GetBaseItemTool;
+use App\Mcp\Tools\Virtigia\GetBaseNpcLootTool;
 use App\Mcp\Tools\Virtigia\GetDialogCapabilitiesTool;
 use App\Mcp\Tools\Virtigia\GetDialogGraphTool;
 use App\Mcp\Tools\Virtigia\GetQuestTool;
@@ -91,6 +92,8 @@ class VirtigiaContentServerTest extends TestCase
         $this->assertContains('create_hotel', $operationTypes);
         $this->assertContains('create_shop', $operationTypes);
         $this->assertContains('update_base_npc', $operationTypes);
+        $this->assertContains('update_base_npc_loot', $operationTypes);
+        $this->assertContains('get_base_npc_loot', $toolNames);
         $this->assertArrayHasKey('shop_key', data_get($draftSchema, 'properties.operations.items.properties'));
         $this->assertContains('replace_hotel_rooms', $operationTypes);
         $this->assertContains('move_npc_location', $operationTypes);
@@ -101,6 +104,105 @@ class VirtigiaContentServerTest extends TestCase
         $this->assertArrayHasKey('replace_map_ids', $operationData);
         $this->assertArrayHasKey('npc_links', $operationData);
         $this->assertArrayHasKey('transition_overrides', $operationData);
+    }
+
+    public function test_existing_loot_policy_is_readable_previewed_updated_and_reverted(): void
+    {
+        app(McpWorldService::class)->use('test');
+        $npc = BaseNpc::factory()->create(['name' => 'Polityka łupu MCP', 'src' => 'test.gif', 'lvl' => 40, 'rank' => 'NORMAL', 'category' => 'MOB', 'profession' => 'w']);
+        $items = collect([true, false])->map(fn (bool $flag) => BaseItem::query()->create(['stats' => '', 'cl' => 0, 'pr' => 0, 'edited_manually' => true, 'name' => 'Test polityki łupu', 'src' => 'test.gif', 'category' => 'neutrals', 'rarity' => 'common', 'price' => 175, 'currency' => 'gold', 'attributes' => []]));
+        $loots = $items->map(function (BaseItem $item, int $index) use ($npc): BaseNpcLoot {
+            $loot = new BaseNpcLoot;
+            $loot->forceFill(['base_npc_id' => $npc->id, 'base_item_id' => $item->id, 'destroy_on_level_gap' => $index === 0])->save();
+
+            return $loot;
+        });
+        $user = User::factory()->create();
+        $service = app(AiChangeSetService::class);
+        try {
+            $read = app(GetBaseNpcLootTool::class)->handle(new Request(['world' => 'test', 'base_npc_id' => $npc->id]))->getStructuredContent();
+            $this->assertSame([true, false], array_column($read['loots'], 'destroy_on_level_gap'));
+            $this->assertSame($loots->pluck('id')->all(), array_column($read['loots'], 'loot_id'));
+            $sources = app(GameContentSearchService::class)->baseItem('test', $items[0]->id)['item']['base_npc_loots'];
+            $this->assertTrue($sources[0]['destroy_on_level_gap']);
+            $this->assertSame($loots[0]->id, $sources[0]['loot_id']);
+            $operation = ['type' => 'update_base_npc_loot', 'base_npc_id' => $npc->id, 'item_id' => $items[0]->id,
+                'data' => ['expected_destroy_on_level_gap' => true, 'destroy_on_level_gap' => false]];
+            $draft = $service->draft($user, 'test', 'Ochrona istniejącego łupu', null, [$operation]);
+            $this->assertTrue((bool) $loots[0]->fresh()->destroy_on_level_gap);
+            $this->assertSame($operation, $service->present($draft)['operations'][0]);
+            $applied = $service->apply($user, $draft->id, $draft->revision);
+            $this->assertFalse((bool) $loots[0]->fresh()->destroy_on_level_gap);
+            $this->assertSame([$loots[0]->id], $applied->result['updated']['base_npc_loots']);
+            $this->assertTrue($applied->before_snapshot['base_npc_loots'][$loots[0]->id]['destroy_on_level_gap']);
+            $this->assertFalse($applied->after_snapshot['base_npc_loots'][$loots[0]->id]['destroy_on_level_gap']);
+            $this->assertCount(2, BaseNpcLoot::query()->where('base_npc_id', $npc->id)->get());
+            $this->assertFalse((bool) $loots[1]->fresh()->destroy_on_level_gap);
+
+            $loots[0]->refresh()->forceFill(['destroy_on_level_gap' => true])->save();
+            try {
+                $service->revert($user, $draft->id);
+                $this->fail('A later edit must prevent revert.');
+            } catch (ValidationException) {
+                $this->assertTrue((bool) $loots[0]->fresh()->destroy_on_level_gap);
+            }
+            $loots[0]->refresh()->forceFill(['destroy_on_level_gap' => false])->save();
+            $service->revert($user, $draft->id);
+            $this->assertTrue((bool) $loots[0]->fresh()->destroy_on_level_gap);
+
+            $reverse = $operation;
+            $reverse['item_id'] = $items[1]->id;
+            $reverse['data'] = ['expected_destroy_on_level_gap' => false, 'destroy_on_level_gap' => true];
+            $draft = $service->draft($user, 'test', 'Włączenie niszczenia', null, [$reverse]);
+            $service->apply($user, $draft->id, $draft->revision);
+            $this->assertTrue((bool) $loots[1]->fresh()->destroy_on_level_gap);
+            $service->revert($user, $draft->id);
+            $this->assertFalse((bool) $loots[1]->fresh()->destroy_on_level_gap);
+
+            $stale = $service->draft($user, 'test', 'Nieaktualna ochrona', null, [$operation]);
+            $loots[0]->refresh()->forceFill(['destroy_on_level_gap' => false])->save();
+            $this->expectException(ValidationException::class);
+            $service->apply($user, $stale->id, $stale->revision);
+        } finally {
+            BaseNpcLoot::query()->where('base_npc_id', $npc->id)->delete();
+            $npc->delete();
+            $items->each(fn (BaseItem $item) => $item->forceDelete());
+            DynamicModel::clearGlobalConnection();
+        }
+    }
+
+    public function test_loot_policy_update_rejects_missing_ambiguous_stale_or_invalid_input(): void
+    {
+        app(McpWorldService::class)->use('test');
+        $npc = BaseNpc::factory()->create(['name' => 'Walidacja łupu MCP', 'src' => 'test.gif', 'lvl' => 40, 'rank' => 'NORMAL', 'category' => 'MOB', 'profession' => 'w']);
+        $item = BaseItem::query()->create(['stats' => '', 'cl' => 0, 'pr' => 0, 'edited_manually' => true, 'name' => 'Test łupu', 'src' => 'test.gif', 'category' => 'neutrals', 'rarity' => 'common', 'price' => 175, 'currency' => 'gold', 'attributes' => []]);
+        $service = app(AiChangeSetService::class);
+        $operation = ['type' => 'update_base_npc_loot', 'base_npc_id' => $npc->id, 'item_id' => $item->id,
+            'data' => ['expected_destroy_on_level_gap' => true, 'destroy_on_level_gap' => false]];
+        try {
+            $this->assertFalse($service->validateOperations([$operation])['valid']);
+            $loot = new BaseNpcLoot;
+            $loot->forceFill(['base_npc_id' => $npc->id, 'base_item_id' => $item->id, 'destroy_on_level_gap' => true])->save();
+            $this->assertTrue($service->validateOperations([$operation])['valid']);
+            foreach ([[], ['destroy_on_level_gap' => false], ['expected_destroy_on_level_gap' => true, 'destroy_on_level_gap' => 'false'], ['expected_destroy_on_level_gap' => 1, 'destroy_on_level_gap' => false], ['expected_destroy_on_level_gap' => false, 'destroy_on_level_gap' => false], $operation['data'] + ['price' => 500]] as $data) {
+                $invalid = $operation;
+                $invalid['data'] = $data;
+                $this->assertFalse($service->validateOperations([$invalid])['valid']);
+            }
+            $this->assertFalse($service->validateOperations([$operation, $operation])['valid']);
+            $this->assertFalse($service->validateOperations([array_replace($operation, ['base_npc_id' => 0])])['valid']);
+            $this->assertFalse($service->validateOperations([array_replace($operation, ['item_id' => '1'])])['valid']);
+            $this->assertFalse($service->validateOperations([$operation + ['item_key' => 'other']])['valid']);
+            $duplicate = new BaseNpcLoot;
+            $duplicate->forceFill(['base_npc_id' => $npc->id, 'base_item_id' => $item->id, 'destroy_on_level_gap' => true])->save();
+            $this->assertFalse($service->validateOperations([$operation])['valid']);
+            $this->assertTrue((bool) $loot->fresh()->destroy_on_level_gap);
+        } finally {
+            BaseNpcLoot::query()->where('base_npc_id', $npc->id)->delete();
+            $npc->delete();
+            $item->forceDelete();
+            DynamicModel::clearGlobalConnection();
+        }
     }
 
     public function test_mcp_guaranteed_loot_can_be_previewed_applied_with_item_and_reverted(): void
@@ -2278,6 +2380,7 @@ class VirtigiaContentServerTest extends TestCase
             'map' => [InspectMapTool::class, 'inspect_map'],
             'map transitions' => [InspectMapTransitionsTool::class, 'inspect_map_transitions'],
             'base item' => [GetBaseItemTool::class, 'get_base_item'],
+            'base npc loot' => [GetBaseNpcLootTool::class, 'get_base_npc_loot'],
             'shop inventory' => [GetShopInventoryTool::class, 'get_shop_inventory'],
             'writing context' => [GetWritingContextTool::class, 'get_writing_context'],
             'dialog capabilities' => [GetDialogCapabilitiesTool::class, 'get_dialog_capabilities'],

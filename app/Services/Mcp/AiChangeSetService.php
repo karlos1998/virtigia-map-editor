@@ -72,6 +72,7 @@ class AiChangeSetService
         'create_shop',
         'attach_item_to_shop',
         'attach_item_to_base_npc_loot',
+        'update_base_npc_loot',
         'create_map',
         'copy_map_bundle',
         'clone_map',
@@ -236,6 +237,13 @@ class AiChangeSetService
             $result = $changeSet->result ?? [];
             $before = $changeSet->before_snapshot ?? [];
 
+            if (data_get($result, 'updated.base_npc_loots', []) !== []) {
+                BaseNpcLoot::query()->whereKey($result['updated']['base_npc_loots'])->orderBy('id')->lockForUpdate()->get();
+                if ($this->canonicalJson($this->snapshotTouchedEntities($result)) !== $this->canonicalJson($changeSet->after_snapshot ?? [])) {
+                    throw ValidationException::withMessages(['change_set' => 'Dane łupu zmieniły się przed cofnięciem zmian.']);
+                }
+            }
+
             if (data_get($result, 'updated.base_npcs', []) !== []) {
                 BaseNpc::query()->whereKey($result['updated']['base_npcs'])->orderBy('id')->lockForUpdate()->get();
                 if ($this->canonicalJson($this->snapshotTouchedEntities($result)) !== $this->canonicalJson($changeSet->after_snapshot ?? [])) {
@@ -293,6 +301,12 @@ class AiChangeSetService
             foreach (data_get($before, 'base_npcs', []) as $snapshot) {
                 BaseNpc::query()->findOrFail($snapshot['id'])->forceFill([
                     'guaranteed_loot' => $snapshot['guaranteed_loot'],
+                ])->save();
+            }
+
+            foreach (data_get($before, 'base_npc_loots', []) as $snapshot) {
+                BaseNpcLoot::query()->findOrFail($snapshot['id'])->forceFill([
+                    'destroy_on_level_gap' => $snapshot['destroy_on_level_gap'],
                 ])->save();
             }
 
@@ -453,6 +467,7 @@ class AiChangeSetService
 
         $errors = $validator->errors()->all();
         $warnings = [];
+        $updatedLootPairs = [];
 
         if ($errors !== []) {
             return ['valid' => false, 'errors' => $errors, 'warnings' => $warnings];
@@ -730,6 +745,10 @@ class AiChangeSetService
 
             if ($type === 'attach_item_to_base_npc_loot') {
                 $this->validateBaseNpcLootOperation($operation, $itemKeys, $baseNpcKeys, $plannedBaseNpcLoots, $prefix, $errors);
+            }
+
+            if ($type === 'update_base_npc_loot') {
+                $this->validateBaseNpcLootUpdate($operation, $updatedLootPairs, $prefix, $errors);
             }
 
             if (in_array($type, ['create_map_transition', 'update_map_transition', 'delete_map_transition'], true)) {
@@ -1855,6 +1874,34 @@ class AiChangeSetService
         return $position ?? $gridPosition;
     }
 
+    /** @param array<string, bool> $updatedLootPairs @param array<int, string> $errors */
+    private function validateBaseNpcLootUpdate(array $operation, array &$updatedLootPairs, string $prefix, array &$errors): void
+    {
+        $data = $operation['data'] ?? [];
+        if (array_diff(array_keys($data), ['destroy_on_level_gap', 'expected_destroy_on_level_gap']) !== []
+            || isset($operation['base_npc_key']) || isset($operation['item_key'])) {
+            $errors[] = "{$prefix}: update_base_npc_loot obsługuje istniejące base_npc_id, item_id oraz tylko destroy_on_level_gap i expected_destroy_on_level_gap.";
+        }
+        if (! is_int($operation['base_npc_id'] ?? null) || ! is_int($operation['item_id'] ?? null)
+            || ! is_bool($data['destroy_on_level_gap'] ?? null) || ! is_bool($data['expected_destroy_on_level_gap'] ?? null)) {
+            $errors[] = "{$prefix}: wymagane są całkowite base_npc_id i item_id oraz logiczne destroy_on_level_gap i expected_destroy_on_level_gap.";
+
+            return;
+        }
+
+        $pair = $operation['base_npc_id'].':'.$operation['item_id'];
+        if (isset($updatedLootPairs[$pair])) {
+            $errors[] = "{$prefix}: ten wpis łupu jest aktualizowany więcej niż raz.";
+        }
+        $updatedLootPairs[$pair] = true;
+        $loot = BaseNpcLoot::query()->where('base_npc_id', $operation['base_npc_id'])->where('base_item_id', $operation['item_id'])->get();
+        if ($loot->count() !== 1) {
+            $errors[] = "{$prefix}: para BaseNPC/item musi wskazywać dokładnie jeden istniejący wpis łupu.";
+        } elseif ((bool) $loot->first()->destroy_on_level_gap !== $data['expected_destroy_on_level_gap']) {
+            $errors[] = "{$prefix}: flaga łupu różni się od expected_destroy_on_level_gap. Odczytaj ją ponownie.";
+        }
+    }
+
     /** @param array<int, string> $itemKeys @param array<int, string> $baseNpcKeys @param array<string, array<int, string>> $plannedBaseNpcLoots @param array<int, string> $errors */
     private function validateBaseNpcLootOperation(
         array $operation,
@@ -2867,6 +2914,17 @@ class AiChangeSetService
                 ])->save();
                 $result['created']['base_npc_loots'][] = $baseNpcLoot->id;
             }
+
+            if ($operation['type'] === 'update_base_npc_loot') {
+                $loot = BaseNpcLoot::query()->where('base_npc_id', $operation['base_npc_id'])
+                    ->where('base_item_id', $operation['item_id'])->lockForUpdate()->sole();
+                if ((bool) $loot->destroy_on_level_gap !== $operation['data']['expected_destroy_on_level_gap']) {
+                    throw ValidationException::withMessages(['operations' => 'Flaga łupu zmieniła się przed zastosowaniem szkicu.']);
+                }
+                $before['base_npc_loots'][(string) $loot->id] = $this->snapshotBaseNpcLoot($loot, includePolicy: true);
+                $loot->forceFill(['destroy_on_level_gap' => $operation['data']['destroy_on_level_gap']])->save();
+                $result['updated']['base_npc_loots'][] = $loot->id;
+            }
         }
 
         $result['created'] = array_map(fn (array $ids): array => array_values(array_unique($ids)), $result['created']);
@@ -3217,7 +3275,10 @@ class AiChangeSetService
             data_get($result, 'updated.base_items', []),
         )));
         $shopItemIds = data_get($result, 'created.shop_items', []);
-        $baseNpcLootIds = data_get($result, 'created.base_npc_loots', []);
+        $baseNpcLootIds = array_values(array_unique(array_merge(
+            data_get($result, 'created.base_npc_loots', []),
+            data_get($result, 'updated.base_npc_loots', []),
+        )));
         $mapTransitionIds = array_values(array_unique(array_merge(
             data_get($result, 'created.map_transitions', []),
             data_get($result, 'updated.map_transitions', []),
@@ -3280,7 +3341,7 @@ class AiChangeSetService
             'shop_items' => ShopItem::query()->whereIn('id', $shopItemIds)->orderBy('id')->get()
                 ->mapWithKeys(fn (ShopItem $shopItem): array => [(string) $shopItem->id => $this->snapshotShopItem($shopItem)])->all(),
             'base_npc_loots' => BaseNpcLoot::query()->whereIn('id', $baseNpcLootIds)->orderBy('id')->get()
-                ->mapWithKeys(fn (BaseNpcLoot $baseNpcLoot): array => [(string) $baseNpcLoot->id => $this->snapshotBaseNpcLoot($baseNpcLoot)])->all(),
+                ->mapWithKeys(fn (BaseNpcLoot $baseNpcLoot): array => [(string) $baseNpcLoot->id => $this->snapshotBaseNpcLoot($baseNpcLoot, includePolicy: in_array($baseNpcLoot->id, data_get($result, 'updated.base_npc_loots', []), true))])->all(),
             'map_transitions' => Door::query()->whereIn('id', $mapTransitionIds)->orderBy('id')->get()
                 ->mapWithKeys(fn (Door $transition): array => [(string) $transition->id => $this->snapshotMapTransition($transition)])->all(),
             'maps' => GameMap::query()->whereIn('id', $mapIds)->orderBy('id')->get()
@@ -3411,12 +3472,13 @@ class AiChangeSetService
     }
 
     /** @return array<string, mixed> */
-    private function snapshotBaseNpcLoot(BaseNpcLoot $baseNpcLoot): array
+    private function snapshotBaseNpcLoot(BaseNpcLoot $baseNpcLoot, bool $includePolicy = false): array
     {
         return [
             'id' => $baseNpcLoot->id,
             'base_npc_id' => $baseNpcLoot->base_npc_id,
             'base_item_id' => $baseNpcLoot->base_item_id,
+            ...($includePolicy ? ['destroy_on_level_gap' => (bool) $baseNpcLoot->destroy_on_level_gap] : []),
         ];
     }
 
