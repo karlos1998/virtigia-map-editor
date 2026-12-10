@@ -13,7 +13,37 @@ use Throwable;
 
 class AuditBatches
 {
+    private const TERMINAL = ['completed', 'ready', 'stale', 'cancelled'];
+
+    private float $jobStartedAt = 0.0;
+
     public function __construct(private readonly SnapshotRepository $snapshots, private readonly WorldTemplateConnectionResolver $resolver) {}
+
+    /** A scheduled scan is redundant when the last full audit already covers this exact world version and configuration. */
+    public function isUpToDate(string $world): bool
+    {
+        $last = DB::table('quest_audit_batches')->where('world', $world)->where('kind', 'audit')->whereNotIn('status', ['stale', 'cancelled'])
+            ->latest('created_at')->limit(20)->get()
+            ->first(fn (object $run): bool => (json_decode($run->context, true, flags: JSON_THROW_ON_ERROR)['quest_id'] ?? null) === null);
+        if ($last === null || $last->status !== 'completed' || $last->snapshot_id === null
+            || $last->config_hash !== app(QuestSafetyService::class)->configHash() || (int) $last->analyzer_version !== QuestSafetyAnalyzer::VERSION) {
+            return false;
+        }
+        $snapshot = DB::table('quest_audit_batches')->find($last->snapshot_id);
+        if ($snapshot === null) {
+            return false;
+        }
+        $connection = $this->connection($world);
+
+        return (int) $last->source_sequence === $this->snapshots->sequence($connection)
+            && (json_decode($snapshot->context, true, flags: JSON_THROW_ON_ERROR)['epoch'] ?? null) === $this->snapshots->epoch($connection);
+    }
+
+    /** Resumable stages keep working in memory until this budget is spent, so a checkpoint is written once per job rather than once per slice. */
+    private function hasJobBudget(): bool
+    {
+        return microtime(true) - $this->jobStartedAt < (float) config('quest_audit.job_budget_seconds', 20);
+    }
 
     public function connection(string $world): Connection
     {
@@ -84,6 +114,7 @@ class AuditBatches
 
     public function process(int $id, string $token): void
     {
+        $this->jobStartedAt = microtime(true);
         $task = DB::transaction(function () use ($id, $token): ?object {
             $batchId = DB::table('quest_audit_tasks')->where('id', $id)->value('batch_id');
             $run = DB::table('quest_audit_batches')->where('id', $batchId)->lockForUpdate()->first();
@@ -376,27 +407,40 @@ class AuditBatches
             return;
         }
         if ($checkpoint['stage'] === 'merge') {
-            $next = DB::table('quest_audit_tasks')->where('batch_id', $run->id)->where('context->parent_task_id', $task->id)
-                ->where('id', '>', $checkpoint['after_profile'])->orderBy('id')->first();
-            if ($next !== null) {
+            $summary = $checkpoint['summary'];
+            $afterProfile = $checkpoint['after_profile'];
+            do {
+                $next = DB::table('quest_audit_tasks')->where('batch_id', $run->id)->where('context->parent_task_id', $task->id)
+                    ->where('id', '>', $afterProfile)->orderBy('id')->first();
+                if ($next === null) {
+                    break;
+                }
                 if ($next->status !== 'completed') {
                     throw new \LogicException('Profil nie został ukończony.');
                 }
-                $report = $this->snapshots->read($run->id, 'result:'.$next->id);
-                $summary = app(ProfileReports::class)->append($checkpoint['summary'], $report);
+                $summary = app(ProfileReports::class)->append($summary, $this->snapshots->read($run->id, 'result:'.$next->id));
+                $afterProfile = $next->id;
+            } while ($this->hasJobBudget());
+            if ($next !== null) {
                 $this->save($task, fn () => $this->snapshots->write($run->id, 'checkpoint:'.$task->id,
-                    ['stage' => 'merge', 'after_profile' => $next->id, 'summary' => $summary]), false, ['stage' => 'merge', 'profiles' => $summary['profiles_done']]);
+                    ['stage' => 'merge', 'after_profile' => $afterProfile, 'summary' => $summary]), false, ['stage' => 'merge', 'profiles' => $summary['profiles_done']]);
 
                 return;
             }
-            $result = app(ProfileReports::class)->finish($checkpoint['summary']);
-            $this->save($task, fn () => $this->snapshots->write($run->id, 'checkpoint:'.$task->id, ['stage' => 'spatial', 'search_report' => $result, 'spatial' => []]), false, ['stage' => 'spatial']);
+            $checkpoint = ['stage' => 'spatial', 'search_report' => app(ProfileReports::class)->finish($summary), 'spatial' => []];
+            if (! $this->hasJobBudget()) {
+                $this->save($task, fn () => $this->snapshots->write($run->id, 'checkpoint:'.$task->id, $checkpoint), false, ['stage' => 'spatial']);
 
-            return;
+                return;
+            }
         }
         $result = $checkpoint['search_report'];
         $dialogs = $world->relatedDialogs($context['quest_id']);
-        $spatial = app(SpatialAudit::class)->inspect($world, $context['quest_id'], $dialogs, $settings, $checkpoint['spatial'] ?? []);
+        $spatialCheckpoint = $checkpoint['spatial'] ?? [];
+        do {
+            $spatial = app(SpatialAudit::class)->inspect($world, $context['quest_id'], $dialogs, $settings, $spatialCheckpoint);
+            $spatialCheckpoint = $spatial['checkpoint'] ?? [];
+        } while (($spatial['paused'] ?? false) && $this->hasJobBudget());
         if ($spatial['paused'] ?? false) {
             $this->save($task, fn () => $this->snapshots->write($run->id, 'checkpoint:'.$task->id, ['stage' => 'spatial', 'search_report' => $result, 'spatial' => $spatial['checkpoint']]), false, ['stage' => 'spatial', 'probes' => count($spatial['checkpoint']['probes'])]);
 
@@ -430,7 +474,10 @@ class AuditBatches
         $checkpoint = $this->snapshots->read($run->id, 'checkpoint:'.$task->id) ?? [];
         $settings = [...config('quest_safety', []), 'checkpointed' => true, 'max_seconds' => config('quest_safety.max_total_seconds', 300),
             'professions' => [$context['profession']], 'levels' => [$context['level']]];
-        $result = app(QuestSafetyAnalyzer::class)->analyze($world, $context['quest_id'], $settings, [], $checkpoint);
+        do {
+            $result = app(QuestSafetyAnalyzer::class)->analyze($world, $context['quest_id'], $settings, [], $checkpoint);
+            $checkpoint = $result['checkpoint'] ?? [];
+        } while (($result['paused'] ?? false) && $this->hasJobBudget());
         if ($result['paused'] ?? false) {
             $this->save($task, fn () => $this->snapshots->write($run->id, 'checkpoint:'.$task->id, $result['checkpoint']), false, $result['metrics']);
 
@@ -486,15 +533,15 @@ class AuditBatches
         }
         $snapshot = $run->kind === 'snapshot' ? $run : ($run->snapshot_id ? DB::table('quest_audit_batches')->find($run->snapshot_id) : null);
         $obsolete = $snapshot !== null && ($run->kind !== 'audit' || $snapshot->status !== 'ready') && ! $this->snapshots->isCurrent($this->connection($run->world), $snapshot);
-        DB::transaction(function () use ($id, $obsolete): void {
+        $completed = DB::transaction(function () use ($id, $obsolete): bool {
             $run = DB::table('quest_audit_batches')->where('id', $id)->lockForUpdate()->first();
-            if ($run === null || in_array($run->status, ['completed', 'ready', 'stale', 'cancelled'], true)) {
-                return;
+            if ($run === null || in_array($run->status, self::TERMINAL, true)) {
+                return false;
             }
             if ($obsolete) {
                 $this->stale($run, 'Dane świata uległy zmianie. Zleć nowy audyt.');
 
-                return;
+                return false;
             }
             if ($run->status === 'waiting_snapshot') {
                 $snapshot = DB::table('quest_audit_batches')->find($run->snapshot_id);
@@ -503,7 +550,7 @@ class AuditBatches
                 } elseif ($snapshot !== null && in_array($snapshot->status, ['stale', 'cancelled'], true)) {
                     $this->stale($run, 'Snapshot został unieważniony. Zleć nowy audyt.');
 
-                    return;
+                    return false;
                 }
             }
             $finishedProfiles = DB::table('quest_audit_tasks')->where('batch_id', $id)->where('kind', 'analyze_profile')
@@ -533,18 +580,27 @@ class AuditBatches
             }
             if (! DB::table('quest_audit_tasks')->where('batch_id', $id)->where('status', '!=', 'completed')->exists()) {
                 DB::table('quest_audit_batches')->where('id', $id)->update(['status' => 'completed', 'active_key' => null, 'finished_at' => now(), 'updated_at' => now()]);
-            } elseif (DB::table('quest_audit_tasks')->where('batch_id', $id)->where('status', 'failed')->exists()) {
+
+                return true;
+            }
+            if (DB::table('quest_audit_tasks')->where('batch_id', $id)->where('status', 'failed')->exists()) {
                 DB::table('quest_audit_batches')->where('id', $id)->update(['status' => 'failed', 'updated_at' => now()]);
             }
+
+            return false;
         }, 3);
+        // Reports are already published in the world database; working parts of a finished audit are never read again.
+        if ($completed && in_array($run->kind, ['audit', 'repair'], true)) {
+            $this->purgeParts($id);
+        }
     }
 
     private function stale(object $run, string $reason): void
     {
-        DB::transaction(function () use ($run, $reason): void {
+        $changed = DB::transaction(function () use ($run, $reason): bool {
             $current = DB::table('quest_audit_batches')->where('id', $run->id)->lockForUpdate()->first();
-            if ($current === null || in_array($current->status, ['completed', 'ready', 'stale', 'cancelled'], true)) {
-                return;
+            if ($current === null || in_array($current->status, self::TERMINAL, true)) {
+                return false;
             }
             DB::table('quest_audit_batches')->where('id', $run->id)->update(['status' => 'stale', 'active_key' => null, 'error' => $reason, 'finished_at' => now(), 'updated_at' => now()]);
             DB::table('quest_audit_tasks')->where('batch_id', $run->id)->where('status', '!=', 'completed')->update(['status' => 'cancelled', 'token' => null, 'lease_until' => null, 'updated_at' => now()]);
@@ -552,7 +608,24 @@ class AuditBatches
                 $c = json_decode($run->context, true, flags: JSON_THROW_ON_ERROR);
                 app(RepairWorkflow::class)->failed($c['plan_id'], $c['plan_revision']);
             }
+
+            return true;
         }, 3);
+        // A stale batch can never be resumed, so its checkpoints and snapshot pages are dead weight.
+        if ($changed) {
+            $this->purgeParts($run->id);
+        }
+    }
+
+    /** Delete in small chunks: snapshot pages are megabytes each and one huge DELETE would bloat undo logs. */
+    private function purgeParts(string $batch): void
+    {
+        do {
+            $ids = DB::table('quest_audit_parts')->where('batch_id', $batch)->orderBy('id')->limit(50)->pluck('id');
+            if ($ids->isNotEmpty()) {
+                DB::table('quest_audit_parts')->whereIn('id', $ids)->delete();
+            }
+        } while ($ids->count() === 50);
     }
 
     public function fail(int $id, string $token, string $error, bool $retry = true): void
@@ -602,6 +675,12 @@ class AuditBatches
         $this->dispatch();
     }
 
+    /** Superseded snapshots are pruned early, so finished audits may outlive the snapshot they used. */
+    public function snapshotProgress(?string $id): ?array
+    {
+        return $id !== null && DB::table('quest_audit_batches')->where('id', $id)->exists() ? $this->progress($id) : null;
+    }
+
     public function progress(string $id): array
     {
         $run = DB::table('quest_audit_batches')->find($id);
@@ -615,7 +694,7 @@ class AuditBatches
     {
         return DB::table('quest_audit_batches')->where('world', $world)->whereIn('kind', ['audit', 'repair'])->latest('created_at')->limit(5)->get()->map(function ($run): array {
             $progress = $this->progress($run->id);
-            $progress['snapshot'] = $run->snapshot_id ? $this->progress($run->snapshot_id) : null;
+            $progress['snapshot'] = $this->snapshotProgress($run->snapshot_id);
 
             return $progress;
         })->all();
@@ -623,12 +702,23 @@ class AuditBatches
 
     public function prune(): void
     {
-        $referenced = DB::table('quest_audit_batches')->whereNotIn('status', ['completed', 'ready', 'stale', 'cancelled'])->whereNotNull('snapshot_id')->pluck('snapshot_id');
+        $referenced = DB::table('quest_audit_batches')->whereNotIn('status', self::TERMINAL)->whereNotNull('snapshot_id')->pluck('snapshot_id')->all();
         $latest = DB::table('quest_audit_batches')->where('kind', 'snapshot')->where('status', 'ready')->selectRaw('MAX(created_at) as latest, world')->groupBy('world')->get();
         $protected = [];
         foreach ($latest as $row) {
             $protected = [...$protected, ...DB::table('quest_audit_batches')->where('world', $row->world)->where('kind', 'snapshot')->where('created_at', $row->latest)->where('status', 'ready')->pluck('id')];
         }
-        DB::table('quest_audit_batches')->whereIn('status', ['completed', 'ready', 'stale', 'cancelled'])->where('created_at', '<', now()->subDays(7))->whereNotIn('id', [...$referenced, ...$protected])->delete();
+        $terminalCutoff = now()->subHours((int) config('quest_audit.terminal_retention_hours', 24));
+        $snapshotCutoff = now()->subHours((int) config('quest_audit.superseded_snapshot_retention_hours', 1));
+        do {
+            $ids = DB::table('quest_audit_batches')->whereIn('status', self::TERMINAL)->whereNotIn('id', [...$referenced, ...$protected])
+                ->where(fn ($query) => $query->where('created_at', '<', $terminalCutoff)
+                    ->orWhere(fn ($query) => $query->where('kind', 'snapshot')->where('created_at', '<', $snapshotCutoff)))
+                ->orderBy('created_at')->limit(20)->pluck('id');
+            foreach ($ids as $id) {
+                $this->purgeParts($id);
+                DB::table('quest_audit_batches')->where('id', $id)->delete();
+            }
+        } while ($ids->count() === 20);
     }
 }

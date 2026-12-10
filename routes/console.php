@@ -39,7 +39,7 @@ Schedule::call(function (): void {
     if (\Illuminate\Support\Facades\Schema::hasTable('quest_audit_batches')) {
         app(\App\Services\QuestSafety\AuditBatches::class)->prune();
     }
-})->name('quest-audits:prune')->daily()->withoutOverlapping();
+})->name('quest-audits:prune')->hourly()->withoutOverlapping();
 
 Schedule::job(new RecordQueueHeartbeatJob)->everyTenMinutes();
 

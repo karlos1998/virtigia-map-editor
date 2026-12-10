@@ -10,7 +10,7 @@ class QuestAuditBatchController extends Controller
     {
         $this->scope($request, $batch);
         $progress = $batches->progress($batch);
-        $progress['snapshot'] = $progress['snapshot_id'] ? $batches->progress($progress['snapshot_id']) : null;
+        $progress['snapshot'] = $batches->snapshotProgress($progress['snapshot_id']);
 
         return response()->json($progress);
     }

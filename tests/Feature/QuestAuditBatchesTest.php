@@ -20,7 +20,7 @@ class QuestAuditBatchesTest extends TestCase
     {
         parent::setUp();
         Queue::fake();
-        config(['quest_safety.snapshot_page_rows.default' => 2, 'quest_safety.slice_states' => 2]);
+        config(['quest_safety.snapshot_page_rows.default' => 2, 'quest_safety.slice_states' => 2, 'quest_audit.job_budget_seconds' => 0]);
         WorldTemplate::query()->where('slug', 'retro')->update(['connection_name' => config('database.default')]);
         $world = require __DIR__.'/../Fixtures/quest-repair-world.php';
         $rows = array_fill_keys(WorldLoader::TABLES, []);
@@ -114,9 +114,11 @@ class QuestAuditBatchesTest extends TestCase
         parent::tearDown();
     }
 
-    private function drain(int $limit = 1500): void
+    /** @return array<string, int> processed jobs per task kind */
+    private function drain(int $limit = 1500): array
     {
         $service = app(AuditBatches::class);
+        $processed = [];
         for ($i = 0; $i < $limit; $i++) {
             $next = DB::table('quest_audit_tasks')->where('status', 'queued')->orderBy('id')->first();
             if ($next === null) {
@@ -126,9 +128,94 @@ class QuestAuditBatchesTest extends TestCase
                     break;
                 }
             }
+            $processed[$next->kind] = ($processed[$next->kind] ?? 0) + 1;
             $service->process($next->id, $next->token);
         }
         $this->assertLessThan($limit, $i, 'Pipeline did not settle.');
+
+        return $processed;
+    }
+
+    public function test_job_budget_keeps_analysis_in_memory_with_fewer_jobs_and_the_same_report(): void
+    {
+        $service = app(AuditBatches::class);
+        $service->startAudit('retro', null, true);
+        $sliced = $this->drain();
+        $slicedReport = json_decode(DB::table('quest_safety_reports')->value('report'), true, flags: JSON_THROW_ON_ERROR);
+        DB::table('quest_safety_reports')->delete();
+        DB::table('quest_safety_issues')->delete();
+
+        config(['quest_audit.job_budget_seconds' => 60]);
+        $service->startAudit('retro', null, true);
+        $budgeted = $this->drain();
+        $budgetedReport = json_decode(DB::table('quest_safety_reports')->value('report'), true, flags: JSON_THROW_ON_ERROR);
+
+        $sliceJobs = ($sliced['analyze'] ?? 0) + ($sliced['analyze_profile'] ?? 0);
+        $budgetJobs = ($budgeted['analyze'] ?? 0) + ($budgeted['analyze_profile'] ?? 0);
+        $this->assertGreaterThan(0, $budgetJobs);
+        $this->assertLessThan($sliceJobs, $budgetJobs, json_encode([$sliced, $budgeted]));
+        $this->assertSame($slicedReport['status'], $budgetedReport['status']);
+        $this->assertSame($slicedReport['metrics'], $budgetedReport['metrics']);
+        $this->assertEqualsCanonicalizing(array_column($slicedReport['issues'], 'fingerprint'), array_column($budgetedReport['issues'], 'fingerprint'));
+    }
+
+    public function test_finished_and_stale_batches_release_their_working_parts(): void
+    {
+        $service = app(AuditBatches::class);
+        $run = $service->startAudit('retro', null, true);
+        $this->drain();
+        $this->assertSame('completed', $service->progress($run->id)['status']);
+        $this->assertSame(0, DB::table('quest_audit_parts')->where('batch_id', $run->id)->count());
+
+        DB::table('maps')->where('id', 50)->update(['col' => '0100']);
+        $next = $service->startAudit('retro', null, true);
+        $capturing = null;
+        for ($i = 0; $i < 30; $i++) {
+            $capturing = DB::table('quest_audit_batches')->where('kind', 'snapshot')->where('status', 'capturing')->value('id');
+            if ($capturing !== null && DB::table('quest_audit_parts')->where('batch_id', $capturing)->exists()) {
+                break;
+            }
+            $task = DB::table('quest_audit_tasks')->where('status', 'queued')->orderBy('id')->first();
+            $service->process($task->id, $task->token);
+        }
+        $this->assertNotNull($capturing);
+        $this->assertGreaterThan(0, DB::table('quest_audit_parts')->where('batch_id', $capturing)->count());
+
+        DB::table('maps')->where('id', 50)->update(['col' => '0010']);
+        $service->recover();
+        $this->assertSame('stale', DB::table('quest_audit_batches')->where('id', $capturing)->value('status'));
+        $this->assertSame(0, DB::table('quest_audit_parts')->where('batch_id', $capturing)->count());
+        $this->assertSame('stale', $service->progress($next->id)['status']);
+    }
+
+    public function test_prune_drops_superseded_snapshots_after_an_hour_but_keeps_latest_and_history_readable(): void
+    {
+        $service = app(AuditBatches::class);
+        $first = $service->startAudit('retro', null, true);
+        $this->drain();
+        $this->travel(1)->minutes();
+        DB::table('maps')->where('id', 50)->update(['col' => '0100']);
+        $second = $service->startAudit('retro', null, true);
+        $this->drain();
+        $snapshots = DB::table('quest_audit_batches')->where('kind', 'snapshot')->where('status', 'ready')->orderBy('created_at')->pluck('id');
+        $this->assertCount(2, $snapshots);
+
+        $service->prune();
+        $this->assertSame(2, DB::table('quest_audit_batches')->where('kind', 'snapshot')->count());
+
+        $this->travel(2)->hours();
+        $service->prune();
+        $this->assertSame([$snapshots[1]], DB::table('quest_audit_batches')->where('kind', 'snapshot')->pluck('id')->all());
+        $this->assertSame(0, DB::table('quest_audit_parts')->where('batch_id', $snapshots[0])->count());
+        $this->assertGreaterThan(0, DB::table('quest_audit_parts')->where('batch_id', $snapshots[1])->count());
+        $history = collect($service->latest('retro'))->keyBy('id');
+        $this->assertNull($history[$first->id]['snapshot']);
+        $this->assertSame('ready', $history[$second->id]['snapshot']['status']);
+
+        $this->travel(2)->days();
+        $service->prune();
+        $this->assertSame(0, DB::table('quest_audit_batches')->where('kind', 'audit')->count());
+        $this->assertSame([$snapshots[1]], DB::table('quest_audit_batches')->where('kind', 'snapshot')->pluck('id')->all());
     }
 
     public function test_paged_snapshot_verification_lazy_geometry_and_resumable_audit_complete_with_exact_progress(): void

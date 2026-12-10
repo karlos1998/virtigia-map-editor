@@ -163,7 +163,7 @@ class QuestSafetyPersistenceTest extends TestCase
         $this->assertContains('npcs', $meta['missing']);
     }
 
-    public function test_planner_enqueues_world_scoped_jobs_and_skips_unchanged_reports(): void
+    public function test_planner_enqueues_world_scoped_jobs_and_skips_unchanged_worlds(): void
     {
         Queue::fake();
         $service = app(QuestSafetyService::class);
@@ -178,9 +178,9 @@ class QuestSafetyPersistenceTest extends TestCase
         };
         $drain();
         $this->assertSame(1, DB::table('quest_audit_tasks')->where('kind', 'analyze')->count());
-        $this->assertSame(1, $service->plan('retro'));
-        $drain();
-        $this->assertSame(1, DB::table('quest_audit_tasks')->where('kind', 'analyze')->count());
+        $batches = DB::table('quest_audit_batches')->count();
+        $this->assertSame(0, $service->plan('retro'));
+        $this->assertSame($batches, DB::table('quest_audit_batches')->count());
         DB::table('maps')->where('id', 1)->update(['col' => '0100']);
         $this->assertSame(1, $service->plan('retro'));
         $drain();

@@ -22,16 +22,24 @@ class QuestIncrementalAuditTest extends TestCase
         $this->assertSame('* * * * *', $recovery[0]->expression);
     }
 
-    public function test_horizon_has_ten_audit_processes_and_timeout_chain_is_safe(): void
+    public function test_horizon_audit_processes_leave_room_for_game_engines_and_timeout_chain_is_safe(): void
     {
         $supervisor = config('horizon.defaults.quest-audits-supervisor');
-        $this->assertSame(10, $supervisor['maxProcesses']);
-        $this->assertSame(10, $supervisor['minProcesses']);
+        $this->assertSame(2, $supervisor['maxProcesses']);
+        $this->assertSame(2, $supervisor['minProcesses']);
         $this->assertFalse($supervisor['balance']);
         $this->assertSame(['quest-audits'], $supervisor['queue']);
         $this->assertLessThan($supervisor['timeout'], (new \App\Jobs\ProcessQuestAuditTask(1, 'token'))->timeout);
         $this->assertLessThan(75, $supervisor['timeout']);
         $this->assertGreaterThan(75, config('queue.connections.quest-audits.retry_after'));
+        $this->assertLessThan((new \App\Jobs\ProcessQuestAuditTask(1, 'token'))->timeout / 2, config('quest_audit.job_budget_seconds'));
+    }
+
+    public function test_audit_parts_are_pruned_hourly(): void
+    {
+        $prune = array_values(array_filter(app(\Illuminate\Console\Scheduling\Schedule::class)->events(), fn ($event) => ($event->description ?? '') === 'quest-audits:prune'));
+        $this->assertCount(1, $prune);
+        $this->assertSame('0 * * * *', $prune[0]->expression);
     }
 
     public function test_deployment_does_not_force_all_quests_on_every_push(): void

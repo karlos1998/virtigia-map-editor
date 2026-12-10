@@ -28,7 +28,11 @@ class QuestSafetyService
         if (! $this->available($this->connection($world))) {
             return 0;
         }
-        app(AuditBatches::class)->startAudit($world, $questId, $force);
+        $batches = app(AuditBatches::class);
+        if (! $force && $questId === null && $batches->isUpToDate($world)) {
+            return 0;
+        }
+        $batches->startAudit($world, $questId, $force);
 
         return 1;
     }
