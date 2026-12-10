@@ -11,7 +11,7 @@ class ProcessQuestAuditTask implements ShouldQueue
 
     public int $timeout = 45;
 
-    public int $tries = 1;
+    public int $tries = 3;
 
     public function __construct(public readonly int $taskId, public readonly string $token) {}
 

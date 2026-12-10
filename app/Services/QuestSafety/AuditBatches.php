@@ -114,6 +114,7 @@ class AuditBatches
                 'snapshot_verify' => $this->verify($run, $task),
                 'snapshot_finish' => $this->finishSnapshot($run, $task),
                 'analyze' => $this->analyze($run, $task),
+                'analyze_profile' => $this->analyzeProfile($run, $task),
                 'plan_quest' => $this->planQuest($run, $task),
                 'repair_finish' => $this->finishRepair($run, $task),
                 'repair_compare' => $this->compareRepair($run, $task),
@@ -130,22 +131,24 @@ class AuditBatches
         } catch (Throwable $e) {
             $this->fail($task->id, $token, $e->getMessage(), true);
             report($e);
+        } finally {
+            gc_collect_cycles();
         }
         $this->advance($run->id);
         $this->dispatch($run->id);
     }
 
     /** Token + lease fence every durable checkpoint against late or duplicate delivery. */
-    private function save(object $task, callable $write, bool $done = true, ?array $cursor = null): bool
+    private function save(object $task, callable $write, bool $done = true, ?array $cursor = null, ?string $status = null): bool
     {
-        return DB::transaction(function () use ($task, $write, $done, $cursor): bool {
+        return DB::transaction(function () use ($task, $write, $done, $cursor, $status): bool {
             $run = DB::table('quest_audit_batches')->where('id', $task->batch_id)->lockForUpdate()->first();
             $row = DB::table('quest_audit_tasks')->where('id', $task->id)->lockForUpdate()->first();
             if ($run === null || in_array($run->status, ['completed', 'ready', 'stale', 'cancelled'], true) || $row === null || $row->token !== $task->token || $row->status !== 'running' || ($row->lease_until !== null && now()->greaterThan($row->lease_until))) {
                 return false;
             }
             $write();
-            DB::table('quest_audit_tasks')->where('id', $task->id)->update(['status' => $done ? 'completed' : 'pending', 'cursor' => $cursor === null ? $row->cursor : json_encode($cursor, JSON_THROW_ON_ERROR), 'lease_until' => null, 'token' => null, 'error' => null, 'attempts' => 0, 'updated_at' => now()]);
+            DB::table('quest_audit_tasks')->where('id', $task->id)->update(['status' => $status ?? ($done ? 'completed' : 'pending'), 'cursor' => $cursor === null ? $row->cursor : json_encode($cursor, JSON_THROW_ON_ERROR), 'lease_until' => null, 'token' => null, 'error' => null, 'attempts' => 0, 'updated_at' => now()]);
 
             return true;
         }, 3);
@@ -327,29 +330,66 @@ class AuditBatches
         if ($run->kind !== 'audit') {
             $this->snapshots->assertCurrent($this->connection($run->world), $snapshot);
         }
-        $world = $this->snapshots->world($run->snapshot_id);
         $context = json_decode($task->context, true, flags: JSON_THROW_ON_ERROR);
-        if ($context['variant'] === 'after') {
-            $runContext = json_decode($run->context, true, flags: JSON_THROW_ON_ERROR);
-            $plan = QuestRepairPlan::query()->findOrFail($runContext['plan_id']);
-            if ($plan->status !== 'testing' || $plan->revision !== (int) $runContext['plan_revision']) {
-                $this->stale($run, 'Plan został zmieniony.');
-
-                return;
-            }
-            $world = app(RepairProjection::class)->apply($world, app(RepairPlanner::class)->select($plan->groups, $plan->selected ?? []))['world'];
-        }
-        $scope = app(QuestDependencies::class)->scope($world, $context['quest_id']);
-        $world = $scope['world'];
         $checkpoint = $this->snapshots->read($run->id, 'checkpoint:'.$task->id) ?? [];
-        $settings = [...config('quest_safety', []), 'checkpointed' => true, 'max_seconds' => config('quest_safety.max_total_seconds', 300), 'slice_seconds' => config('quest_safety.slice_seconds', 5), 'slice_states' => config('quest_safety.slice_states', 500)];
-        if (($checkpoint['stage'] ?? 'search') === 'search') {
-            $result = app(QuestSafetyAnalyzer::class)->analyze($world, $context['quest_id'], $settings, [], $checkpoint);
-            if ($result['paused'] ?? false) {
-                $this->save($task, fn () => $this->snapshots->write($run->id, 'checkpoint:'.$task->id, $result['checkpoint']), false, $result['metrics']);
+        $scope = $this->snapshots->read($run->id, 'scope:'.$task->id);
+        $settings = [...config('quest_safety', []), 'checkpointed' => true, 'max_seconds' => config('quest_safety.max_total_seconds', 300)];
+        if ($scope === null) {
+            $world = $this->snapshots->world($run->snapshot_id);
+            if ($context['variant'] === 'after') {
+                $runContext = json_decode($run->context, true, flags: JSON_THROW_ON_ERROR);
+                $plan = QuestRepairPlan::query()->findOrFail($runContext['plan_id']);
+                if ($plan->status !== 'testing' || $plan->revision !== (int) $runContext['plan_revision']) {
+                    $this->stale($run, 'Plan został zmieniony.');
+
+                    return;
+                }
+                $world = app(RepairProjection::class)->apply($world, app(RepairPlanner::class)->select($plan->groups, $plan->selected ?? []))['world'];
+            }
+            $scope = app(QuestDependencies::class)->scope($world, $context['quest_id']);
+            $scope = ['data' => $scope['world']->data, 'hash' => $scope['hash'], 'keys' => $scope['keys'],
+                'uncertainty' => $scope['uncertainty'] ?? [], 'geometry' => $this->snapshots->geometryIndex($run->snapshot_id, array_keys($scope['world']->data['maps']))];
+            $this->save($task, fn () => $this->snapshots->write($run->id, 'scope:'.$task->id, $scope), false, ['stage' => 'profiles']);
+
+            return;
+        }
+        $this->snapshots->releaseWorld();
+        $world = $this->snapshots->scopedWorld($run->snapshot_id, $scope['data'], $scope['geometry']);
+        if ($checkpoint === []) {
+            $profiles = app(QuestSafetyAnalyzer::class)->analyze($world, $context['quest_id'], [...$settings, 'profiles_only' => true]);
+            if (! isset($profiles['professions'])) {
+                $this->save($task, fn () => $this->snapshots->write($run->id, 'checkpoint:'.$task->id,
+                    ['stage' => 'spatial', 'search_report' => $profiles, 'spatial' => []]), false, ['stage' => 'spatial']);
 
                 return;
             }
+            $this->save($task, function () use ($run, $task, $context, $profiles): void {
+                foreach ($profiles['professions'] ?? [] as $profession) {
+                    foreach ($profiles['levels'] ?? [] as $level) {
+                        $this->task($run->id, $task->task_key.':'.$profession.':'.$level, 'analyze_profile',
+                            [...$context, 'parent_task_id' => $task->id, 'profession' => $profession, 'level' => $level]);
+                    }
+                }
+                $this->snapshots->write($run->id, 'checkpoint:'.$task->id, ['stage' => 'merge', 'after_profile' => 0, 'summary' => null]);
+            }, false, ['stage' => 'profiles'], 'blocked');
+
+            return;
+        }
+        if ($checkpoint['stage'] === 'merge') {
+            $next = DB::table('quest_audit_tasks')->where('batch_id', $run->id)->where('context->parent_task_id', $task->id)
+                ->where('id', '>', $checkpoint['after_profile'])->orderBy('id')->first();
+            if ($next !== null) {
+                if ($next->status !== 'completed') {
+                    throw new \LogicException('Profil nie został ukończony.');
+                }
+                $report = $this->snapshots->read($run->id, 'result:'.$next->id);
+                $summary = app(ProfileReports::class)->append($checkpoint['summary'], $report);
+                $this->save($task, fn () => $this->snapshots->write($run->id, 'checkpoint:'.$task->id,
+                    ['stage' => 'merge', 'after_profile' => $next->id, 'summary' => $summary]), false, ['stage' => 'merge', 'profiles' => $summary['profiles_done']]);
+
+                return;
+            }
+            $result = app(ProfileReports::class)->finish($checkpoint['summary']);
             $this->save($task, fn () => $this->snapshots->write($run->id, 'checkpoint:'.$task->id, ['stage' => 'spatial', 'search_report' => $result, 'spatial' => []]), false, ['stage' => 'spatial']);
 
             return;
@@ -376,6 +416,27 @@ class AuditBatches
             if ($context['variant'] === 'audit' && ! app(QuestSafetyService::class)->persist($this->connection($run->world), $context['quest_id'], $run->source_hash, $run->config_hash, $dialogs, $result, $this->provenance($snapshot, $scope))) {
                 throw ValidationException::withMessages(['snapshot' => 'Raport dotyczy nieaktualnych danych.']);
             }
+            $this->snapshots->write($run->id, 'result:'.$task->id, $result);
+            DB::table('quest_audit_parts')->where('batch_id', $run->id)->where('part_key', 'checkpoint:'.$task->id)->delete();
+        });
+    }
+
+    private function analyzeProfile(object $run, object $task): void
+    {
+        $context = json_decode($task->context, true, flags: JSON_THROW_ON_ERROR);
+        $scope = $this->snapshots->read($run->id, 'scope:'.$context['parent_task_id']);
+        $this->snapshots->releaseWorld();
+        $world = $this->snapshots->scopedWorld($run->snapshot_id, $scope['data'], $scope['geometry']);
+        $checkpoint = $this->snapshots->read($run->id, 'checkpoint:'.$task->id) ?? [];
+        $settings = [...config('quest_safety', []), 'checkpointed' => true, 'max_seconds' => config('quest_safety.max_total_seconds', 300),
+            'professions' => [$context['profession']], 'levels' => [$context['level']]];
+        $result = app(QuestSafetyAnalyzer::class)->analyze($world, $context['quest_id'], $settings, [], $checkpoint);
+        if ($result['paused'] ?? false) {
+            $this->save($task, fn () => $this->snapshots->write($run->id, 'checkpoint:'.$task->id, $result['checkpoint']), false, $result['metrics']);
+
+            return;
+        }
+        $this->save($task, function () use ($run, $task, $result): void {
             $this->snapshots->write($run->id, 'result:'.$task->id, $result);
             DB::table('quest_audit_parts')->where('batch_id', $run->id)->where('part_key', 'checkpoint:'.$task->id)->delete();
         });
@@ -444,6 +505,13 @@ class AuditBatches
 
                     return;
                 }
+            }
+            $finishedProfiles = DB::table('quest_audit_tasks')->where('batch_id', $id)->where('kind', 'analyze_profile')
+                ->select('context->parent_task_id as parent_id')
+                ->groupBy('parent_id')->havingRaw('SUM(CASE WHEN status = ? THEN 0 ELSE 1 END) = 0', ['completed'])->pluck('parent_id');
+            if ($finishedProfiles->isNotEmpty()) {
+                DB::table('quest_audit_tasks')->where('batch_id', $id)->where('kind', 'analyze')->where('status', 'blocked')
+                    ->whereIn('id', $finishedProfiles)->update(['status' => 'pending', 'updated_at' => now()]);
             }
             if ($run->kind === 'snapshot') {
                 if (! DB::table('quest_audit_tasks')->where('batch_id', $id)->where('kind', 'snapshot_read')->where('status', '!=', 'completed')->exists()) {

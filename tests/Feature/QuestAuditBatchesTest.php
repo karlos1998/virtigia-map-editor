@@ -152,6 +152,44 @@ class QuestAuditBatchesTest extends TestCase
         $this->assertNotContains('failed', DB::table('quest_audit_tasks')->pluck('status')->all());
     }
 
+    public function test_profile_jobs_use_only_the_saved_scope_and_parent_waits_for_all_results(): void
+    {
+        $service = app(AuditBatches::class);
+        $run = $service->startAudit('retro', null, true);
+        for ($i = 0; $i < 300; $i++) {
+            $next = DB::table('quest_audit_tasks')->where('status', 'queued')->orderBy('id')->first();
+            $this->assertNotNull($next);
+            $service->process($next->id, $next->token);
+            if (DB::table('quest_audit_tasks')->where('kind', 'analyze_profile')->exists()) {
+                break;
+            }
+        }
+        $parent = DB::table('quest_audit_tasks')->where('batch_id', $run->id)->where('kind', 'analyze')->first();
+        $this->assertSame('blocked', $parent->status);
+        $this->assertSame(6, DB::table('quest_audit_tasks')->where('kind', 'analyze_profile')->count());
+        $this->assertDatabaseCount('quest_safety_reports', 0);
+        $loader = \Mockery::mock(WorldLoader::class);
+        $loader->shouldNotReceive('compact');
+        $loader->shouldNotReceive('normalize');
+        $this->app->instance(\App\Services\QuestSafety\SnapshotRepository::class, new \App\Services\QuestSafety\SnapshotRepository($loader));
+        $this->app->forgetInstance(AuditBatches::class);
+        $this->drain();
+        $this->assertSame('completed', app(AuditBatches::class)->progress($run->id)['status']);
+        $this->assertDatabaseCount('quest_safety_reports', 1);
+        $this->assertSame(6, DB::table('quest_audit_tasks')->where('kind', 'analyze_profile')->where('status', 'completed')->count());
+    }
+
+    public function test_quest_without_steps_publishes_its_problem_instead_of_waiting_for_nonexistent_profiles(): void
+    {
+        DB::table('quest_steps')->delete();
+        $service = app(AuditBatches::class);
+        $run = $service->startAudit('retro', null, true);
+        $this->drain();
+        $this->assertSame('completed', $service->progress($run->id)['status']);
+        $this->assertDatabaseCount('quest_safety_reports', 1);
+        $this->assertSame(0, DB::table('quest_audit_tasks')->where('kind', 'analyze_profile')->count());
+    }
+
     public function test_raw_sql_edit_invalidates_a_partially_captured_snapshot_and_a_new_run_can_recover(): void
     {
         $service = app(AuditBatches::class);

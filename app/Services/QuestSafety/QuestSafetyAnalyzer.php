@@ -7,7 +7,7 @@ use App\Services\GridPathfinder;
 
 class QuestSafetyAnalyzer
 {
-    public const VERSION = 4;
+    public const VERSION = 5;
 
     public function __construct(private readonly GridPathfinder $paths) {}
 
@@ -230,9 +230,12 @@ class QuestSafetyAnalyzer
             return $id;
         };
         $base = ['quest' => $questId, 'step' => null, 'items' => [], 'counters' => [], 'bindings' => [], 'stored' => [], 'facility' => null, 'position' => [], 'node' => null, 'visible' => [], 'npc' => null, 'level' => 1, 'profession' => 'w'];
-        $levels = array_values(array_unique($levels));
+        $levels = array_values(array_unique($settings['levels'] ?? $levels));
         sort($levels);
         $profiles = $settings['professions'] ?? array_column(Profession::cases(), 'value');
+        if ($settings['profiles_only'] ?? false) {
+            return ['professions' => $profiles, 'levels' => $levels];
+        }
         if ($checkpoint === []) {
             if ($seeds !== []) {
                 foreach ($seeds as $seed) {

@@ -102,11 +102,18 @@ class SnapshotRepository
         return $this->world($snapshot->id);
     }
 
+    public function releaseWorld(): void
+    {
+        $this->cachedWorld = null;
+        gc_collect_cycles();
+    }
+
     public function world(string $id): WorldSnapshot
     {
         if (($this->cachedWorld['id'] ?? null) === $id) {
             return $this->cachedWorld['world'];
         }
+        $this->releaseWorld();
         $snapshot = DB::table('quest_audit_batches')->where('id', $id)->where('status', 'ready')->first();
         if ($snapshot === null) {
             throw ValidationException::withMessages(['snapshot' => 'Snapshot nie jest kompletny.']);
@@ -147,30 +154,137 @@ class SnapshotRepository
 
             return null;
         });
-        $this->cachedWorld = ['id' => $id, 'world' => $world];
+        $this->cachedWorld = ['id' => $id, 'world' => $world, 'map_parts' => $mapParts];
 
         return $world;
     }
 
+    public function geometryIndex(string $snapshot, array $maps): array
+    {
+        $this->world($snapshot);
+
+        return array_intersect_key($this->cachedWorld['map_parts'], array_fill_keys($maps, true));
+    }
+
+    /** A profile worker needs only its quest scope and a small immutable geometry index. */
+    public function scopedWorld(string $snapshot, array $data, array $index): WorldSnapshot
+    {
+        return new WorldSnapshot($data, function (int $map) use ($snapshot, $index): ?string {
+            if (! isset($index[$map])) {
+                return null;
+            }
+            $part = DB::table('quest_audit_parts')->where('batch_id', $snapshot)->where('id', $index[$map])->first();
+            if ($part === null || ! hash_equals($part->hash, hash('sha256', $part->payload))) {
+                throw ValidationException::withMessages(['snapshot' => 'Brak lub uszkodzenie geometrii mapy.']);
+            }
+            foreach (json_decode($part->payload, true, flags: JSON_THROW_ON_ERROR) as $row) {
+                if ((int) $row['id'] === $map) {
+                    return $row['col'] ?? null;
+                }
+            }
+
+            return null;
+        });
+    }
+
     public function write(string $batch, string $key, mixed $data): void
     {
-        $json = json_encode($data, JSON_THROW_ON_ERROR);
-        if (strlen($json) > (int) config('quest_safety.checkpoint_unpacked_bytes', 67108864)) {
-            throw ValidationException::withMessages(['checkpoint' => 'Nieskompresowany checkpoint przekracza limit rozmiaru.']);
+        $this->writePaged($batch, $key, $data);
+    }
+
+    /** Encode bounded pieces, rather than simultaneously materializing JSON, gzip and base64 for the entire graph. */
+    private function writePaged(string $batch, string $key, mixed $data): void
+    {
+        DB::transaction(function () use ($batch, $key, $data): void {
+            DB::table('quest_audit_parts')->where('batch_id', $batch)->where('part_key', $key)->delete();
+            $ordinal = $unpacked = $compressed = 0;
+            $append = function (array $piece) use ($batch, $key, &$ordinal, &$unpacked, &$compressed): void {
+                $json = json_encode($piece, JSON_THROW_ON_ERROR);
+                $encoded = gzencode($json, 3);
+                $unpacked += array_key_exists('value', $piece) ? strlen(json_encode($piece['value'], JSON_THROW_ON_ERROR)) : 0;
+                $compressed += strlen($encoded);
+                if ($unpacked > (int) config('quest_safety.checkpoint_unpacked_bytes', 67108864) || $compressed > (int) config('quest_safety.checkpoint_max_bytes', 16777216)) {
+                    throw ValidationException::withMessages(['checkpoint' => 'Checkpoint przekracza limit rozmiaru.']);
+                }
+                $payload = base64_encode($encoded);
+                DB::table('quest_audit_parts')->insert(['batch_id' => $batch, 'part_key' => $key, 'ordinal' => $ordinal++, 'payload' => $payload, 'hash' => hash('sha256', $payload), 'bytes' => strlen($payload), 'meta' => '{"format":2}', 'created_at' => now(), 'updated_at' => now()]);
+            };
+            $wrapped = ! is_array($data);
+            $fields = $wrapped ? ['value' => $data] : $data;
+            $append(['format' => 2, 'wrapped' => $wrapped]);
+            foreach ($fields as $field => $value) {
+                if (! is_array($value) || $value === []) {
+                    $append(['field' => $field, 'array' => false, 'value' => $value]);
+
+                    continue;
+                }
+                $piece = [];
+                foreach ($value as $entryKey => $entry) {
+                    $piece[$entryKey] = $entry;
+                    if (count($piece) >= 200) {
+                        $append(['field' => $field, 'array' => true, 'value' => $piece]);
+                        $piece = [];
+                    }
+                }
+                if ($piece !== []) {
+                    $append(['field' => $field, 'array' => true, 'value' => $piece]);
+                }
+            }
+            $append(['complete' => true, 'parts' => $ordinal + 1]);
+        });
+    }
+
+    private function readPaged(string $batch, string $key): mixed
+    {
+        $data = [];
+        $index = 0;
+        $unpacked = $compressed = 0;
+        $manifest = [];
+        $complete = false;
+        foreach (DB::table('quest_audit_parts')->where('batch_id', $batch)->where('part_key', $key)->orderBy('ordinal')->cursor() as $part) {
+            if ($complete || $part->ordinal !== $index++ || ! hash_equals($part->hash, hash('sha256', $part->payload))) {
+                throw ValidationException::withMessages(['checkpoint' => 'Uszkodzony checkpoint.']);
+            }
+            $encoded = base64_decode($part->payload, true);
+            $compressed += $encoded === false ? 0 : strlen($encoded);
+            $json = $encoded === false ? false : gzdecode($encoded, (int) config('quest_safety.checkpoint_unpacked_bytes', 67108864) + 1024);
+            if ($json === false || $compressed > (int) config('quest_safety.checkpoint_max_bytes', 16777216)) {
+                throw ValidationException::withMessages(['checkpoint' => 'Nie można odtworzyć checkpointu.']);
+            }
+            $piece = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+            $unpacked += array_key_exists('value', $piece) ? strlen(json_encode($piece['value'], JSON_THROW_ON_ERROR)) : 0;
+            if ($unpacked > (int) config('quest_safety.checkpoint_unpacked_bytes', 67108864)) {
+                throw ValidationException::withMessages(['checkpoint' => 'Nie można odtworzyć checkpointu.']);
+            }
+            if ($part->ordinal === 0) {
+                $manifest = $piece;
+            } elseif ($piece['complete'] ?? false) {
+                $complete = $piece['parts'] === $index;
+                if (! $complete) {
+                    throw ValidationException::withMessages(['checkpoint' => 'Niekompletny checkpoint.']);
+                }
+            } elseif ($piece['array']) {
+                foreach ($piece['value'] as $entryKey => $entry) {
+                    $data[$piece['field']][$entryKey] = $entry;
+                }
+            } else {
+                $data[$piece['field']] = $piece['value'];
+            }
         }
-        $encoded = gzencode($json, 3);
-        if (strlen($encoded) > (int) config('quest_safety.checkpoint_max_bytes', 16777216)) {
-            throw ValidationException::withMessages(['checkpoint' => 'Checkpoint przekracza limit rozmiaru.']);
+
+        if (! $complete) {
+            throw ValidationException::withMessages(['checkpoint' => 'Niekompletny checkpoint.']);
         }
-        $parts = str_split(base64_encode($encoded), 524288);
-        DB::table('quest_audit_parts')->where('batch_id', $batch)->where('part_key', $key)->delete();
-        foreach ($parts as $ordinal => $payload) {
-            DB::table('quest_audit_parts')->insert(['batch_id' => $batch, 'part_key' => $key, 'ordinal' => $ordinal, 'payload' => $payload, 'hash' => hash('sha256', $payload), 'bytes' => strlen($payload), 'created_at' => now(), 'updated_at' => now()]);
-        }
+
+        return ($manifest['wrapped'] ?? false) ? ($data['value'] ?? null) : $data;
     }
 
     public function read(string $batch, string $key): mixed
     {
+        $meta = DB::table('quest_audit_parts')->where('batch_id', $batch)->where('part_key', $key)->where('ordinal', 0)->value('meta');
+        if ((json_decode($meta ?? '{}', true)['format'] ?? null) === 2) {
+            return $this->readPaged($batch, $key);
+        }
         $encoded = '';
         $index = 0;
         foreach (DB::table('quest_audit_parts')->where('batch_id', $batch)->where('part_key', $key)->orderBy('ordinal')->cursor() as $part) {

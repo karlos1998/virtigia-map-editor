@@ -12,8 +12,8 @@ return [
     'metadata_memory_bytes' => 134217728,
     'checkpoint_max_bytes' => 16777216,
     'checkpoint_unpacked_bytes' => 67108864,
-    'slice_seconds' => 5,
-    'slice_states' => 500,
+    'slice_seconds' => 2,
+    'slice_states' => 100,
     'max_total_seconds' => 300,
     'default_respawns' => [],
 ];

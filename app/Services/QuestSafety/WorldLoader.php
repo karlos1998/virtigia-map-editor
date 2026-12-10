@@ -91,11 +91,15 @@ class WorldLoader
             'dialog_nodes' => ['id', 'source_dialog_id', 'type', 'content', 'action_data', 'additional_actions', 'shop_id', 'hotel_id'],
             'dialog_node_options' => ['id', 'node_id', 'label', 'order', 'rules', 'additional_action', 'additional_actions', 'cooldown'],
             'base_npcs' => ['id', 'name', 'type', 'category', 'guaranteed_loot'],
+            'npcs' => ['id', 'dialog_id', 'base_npc_id', 'enabled'],
+            'npc_locations' => ['id', 'npc_id', 'map_id', 'x', 'y'],
+            'dialog_edges' => ['id', 'source_node_id', 'source_option_id', 'target_node_id', 'source_handle', 'target_handle', 'rules'],
             'maps' => ['id', 'name', 'x', 'y', 'is_internal', 'respawn_point_id', 'is_teleport_locked'],
             'base_items' => ['id', 'name', 'category', 'attributes', 'specific_currency_price', 'deleted_at'],
             default => array_keys($row),
         };
         $row = array_intersect_key($row, array_flip($columns));
+        unset($row['created_at'], $row['updated_at']);
         if ($table === 'base_items') {
             $row['attributes'] = array_intersect_key($this->json($row['attributes'] ?? null), array_flip(['teleportTo', 'quantity', 'needLevel', 'isNonStoreableInDeposit']));
         }

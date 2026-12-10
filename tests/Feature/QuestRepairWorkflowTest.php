@@ -57,6 +57,7 @@ class QuestRepairWorkflowTest extends TestCase
         });
         $this->partialMock(\App\Services\QuestSafety\SnapshotRepository::class, function (MockInterface $mock): void {
             $mock->shouldReceive('world')->andReturnUsing(fn () => $this->snapshot);
+            $mock->shouldReceive('geometryIndex')->andReturn([]);
         });
         $this->mock(AiChangeSetService::class, function (MockInterface $mock): void {
             $mock->shouldReceive('validateOperations')->andReturn(['valid' => true, 'errors' => [], 'warnings' => []]);
