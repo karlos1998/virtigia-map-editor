@@ -18,25 +18,8 @@ class TelescopeServiceProvider extends TelescopeApplicationServiceProvider
 
         $this->hideSensitiveRequestDetails();
 
-        $isLocal = $this->app->environment('local');
+        Telescope::filter(fn (IncomingEntry $entry): bool => app(\App\Services\TelescopeEntryPolicy::class)->accepts($entry));
 
-        Telescope::filter(function (IncomingEntry $entry) {
-            if ($entry->type === 'request' && str_contains($entry->content['uri'] ?? '', '/assets/sign-url')) {
-                return false;
-            }
-
-            return true;
-        });
-
-        //        Telescope::filter(function (IncomingEntry $entry) use ($isLocal) {
-        //            return true;
-        // //            return $isLocal ||
-        // //                   $entry->isReportableException() ||
-        // //                   $entry->isFailedRequest() ||
-        // //                   $entry->isFailedJob() ||
-        // //                   $entry->isScheduledTask() ||
-        // //                   $entry->hasMonitoredTag();
-        //        });
     }
 
     /**
@@ -44,14 +27,11 @@ class TelescopeServiceProvider extends TelescopeApplicationServiceProvider
      */
     protected function hideSensitiveRequestDetails(): void
     {
-        //        if ($this->app->environment('local')) {
-        //            return;
-        //        }
-
-        Telescope::hideRequestParameters(['_token']);
+        Telescope::hideRequestParameters(['_token', 'password', 'password_confirmation', 'token', 'access_token', 'refresh_token', 'client_secret']);
 
         Telescope::hideRequestHeaders([
             'cookie',
+            'authorization',
             'x-csrf-token',
             'x-xsrf-token',
         ]);

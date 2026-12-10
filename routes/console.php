@@ -25,7 +25,7 @@ Schedule::job(new CombineNpcsIntoGroupsJob)->hourly();
 
 Schedule::command('horizon:snapshot')->everyFiveMinutes();
 
-Schedule::command('telescope:prune --hours=48')->daily();
+Schedule::command('telescope:prune-bounded')->everyTenMinutes()->withoutOverlapping(10);
 
 Schedule::command('queue:prune-failed --hours=6')->hourly();
 Schedule::command('world-template-updates:prune')->everyTenMinutes()->withoutOverlapping();
