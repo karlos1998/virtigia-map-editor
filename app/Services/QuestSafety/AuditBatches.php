@@ -698,9 +698,16 @@ class AuditBatches
             'tasks' => $tasks->map(fn (QuestAuditTask $t) => [...$t->toArray(), 'cursor' => $t->cursor ?? []])->all(), 'tasks_hidden' => max(0, $total - $tasks->count())];
     }
 
+    /** The newest audit whose results still describe the world; invalidated and cancelled runs are history. */
+    private function currentAudit(string $world): ?string
+    {
+        return QuestAuditBatch::query()->where('world', $world)->where('kind', 'audit')->whereNotIn('status', [BatchStatus::STALE, BatchStatus::CANCELLED])->latest('created_at')->orderByDesc('id')->value('id');
+    }
+
+    /** Only the current world audit matters; repair simulations show their own progress on the plan page. */
     public function latest(string $world): array
     {
-        return QuestAuditBatch::query()->where('world', $world)->whereIn('kind', ['audit', 'repair'])->latest('created_at')->limit(5)->get()->map(function (QuestAuditBatch $run): array {
+        return QuestAuditBatch::query()->whereKey($this->currentAudit($world))->get()->map(function (QuestAuditBatch $run): array {
             $progress = $this->progress($run->id);
             $progress['snapshot'] = $this->snapshotProgress($run->snapshot_id);
 
@@ -716,12 +723,14 @@ class AuditBatches
         foreach ($latest as $row) {
             $protected = [...$protected, ...QuestAuditBatch::query()->where('world', $row->world)->where('kind', 'snapshot')->where('created_at', $row->latest)->where('status', BatchStatus::READY)->pluck('id')];
         }
+        $currentAudits = QuestAuditBatch::query()->where('kind', 'audit')->distinct()->pluck('world')->map(fn (string $world) => $this->currentAudit($world))->filter()->values()->all();
         $terminalCutoff = now()->subHours((int) config('quest_audit.terminal_retention_hours', 24));
         $snapshotCutoff = now()->subHours((int) config('quest_audit.superseded_snapshot_retention_hours', 1));
         do {
-            $ids = QuestAuditBatch::query()->whereIn('status', BatchStatus::terminal())->whereNotIn('id', [...$referenced, ...$protected])
+            $ids = QuestAuditBatch::query()->whereIn('status', BatchStatus::terminal())->whereNotIn('id', [...$referenced, ...$protected, ...$currentAudits])
                 ->where(fn ($query) => $query->where('created_at', '<', $terminalCutoff)
-                    ->orWhere(fn ($query) => $query->where('kind', 'snapshot')->where('created_at', '<', $snapshotCutoff)))
+                    ->orWhere(fn ($query) => $query->where('kind', 'snapshot')->where('created_at', '<', $snapshotCutoff))
+                    ->orWhere('kind', 'audit'))
                 ->orderBy('created_at')->limit(20)->pluck('id');
             foreach ($ids as $id) {
                 $this->purgeParts($id);

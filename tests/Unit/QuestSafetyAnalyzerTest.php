@@ -61,6 +61,7 @@ class QuestSafetyAnalyzerTest extends TestCase
         do {
             $part = $analyzer->analyze($world, 1, [...$settings, 'checkpointed' => true, 'slice_states' => 2, 'slice_hazards' => 2], [], $checkpoint);
             if ($part['paused'] ?? false) {
+                $this->assertStringNotContainsString('"route":', json_encode([$part['checkpoint']['parents'], $part['checkpoint']['hazards']]), 'BFS edges keep route references, not routes.');
                 $checkpoint = json_decode(json_encode($part['checkpoint'], JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
             }
             $this->assertLessThan(500, ++$slices);
@@ -69,6 +70,8 @@ class QuestSafetyAnalyzerTest extends TestCase
         $this->assertSame($whole['metrics'], $part['metrics']);
         $this->assertSame(array_column($whole['issues'], 'fingerprint'), array_column($part['issues'], 'fingerprint'));
         $this->assertSame($whole['uncertainty'], $part['uncertainty']);
+        $steps = fn (array $report): array => array_map(fn (array $issue): array => array_column($issue['trace'], 'type'), $report['issues']);
+        $this->assertSame($steps($whole), $steps($part));
     }
 
     public function test_spatial_probes_resume_from_cached_entries_instead_of_repeating_the_first_probe(): void
@@ -176,6 +179,13 @@ class QuestSafetyAnalyzerTest extends TestCase
         $data['doors'] = [['id' => 1, 'map_id' => 1, 'x' => 4, 'y' => 1, 'go_map_id' => 2, 'go_x' => 0, 'go_y' => 1]];
         $report = $this->analyze($data);
         $this->assertContains('unrecoverable_map_exit', array_column($report['issues'], 'code'), json_encode($report));
+        $trace = array_merge(...array_column($report['issues'], 'trace'));
+        $this->assertStringNotContainsString('route_of', json_encode($trace));
+        $routed = array_values(array_filter($trace, fn (array $entry): bool => in_array($entry['type'], ['visit', 'leave_through_directed_passage', 'death_on_route'], true)));
+        $this->assertNotEmpty($routed);
+        foreach ($routed as $entry) {
+            $this->assertArrayHasKey('route', $entry);
+        }
         $retry = $this->fixture(true);
         $retry['maps'][2] = $data['maps'][2];
         $retry['doors'] = $data['doors'];

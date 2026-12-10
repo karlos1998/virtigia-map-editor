@@ -220,7 +220,10 @@ class QuestAuditBatchesTest extends TestCase
         $snapshots = DB::table('quest_audit_batches')->where('kind', 'snapshot')->where('status', 'ready')->orderBy('created_at')->pluck('id');
         $this->assertCount(2, $snapshots);
 
+        $this->assertSame([$second->id], array_column($service->latest('retro'), 'id'));
+
         $service->prune();
+        $this->assertSame([$second->id], DB::table('quest_audit_batches')->where('kind', 'audit')->pluck('id')->all(), 'A superseded audit is dropped at once.');
         $this->assertSame(2, DB::table('quest_audit_batches')->where('kind', 'snapshot')->count());
 
         $this->travel(2)->hours();
@@ -228,14 +231,26 @@ class QuestAuditBatchesTest extends TestCase
         $this->assertSame([$snapshots[1]], DB::table('quest_audit_batches')->where('kind', 'snapshot')->pluck('id')->all());
         $this->assertSame(0, DB::table('quest_audit_parts')->where('batch_id', $snapshots[0])->count());
         $this->assertGreaterThan(0, DB::table('quest_audit_parts')->where('batch_id', $snapshots[1])->count());
-        $history = collect($service->latest('retro'))->keyBy('id');
-        $this->assertNull($history[$first->id]['snapshot']);
-        $this->assertSame('ready', $history[$second->id]['snapshot']['status']);
+        $this->assertSame('ready', $service->latest('retro')[0]['snapshot']['status']);
 
         $this->travel(2)->days();
         $service->prune();
-        $this->assertSame(0, DB::table('quest_audit_batches')->where('kind', 'audit')->count());
+        $this->assertSame([$second->id], DB::table('quest_audit_batches')->where('kind', 'audit')->pluck('id')->all(), 'The current audit stays readable.');
         $this->assertSame([$snapshots[1]], DB::table('quest_audit_batches')->where('kind', 'snapshot')->pluck('id')->all());
+    }
+
+    public function test_an_invalidated_audit_never_hides_the_current_one(): void
+    {
+        $service = app(AuditBatches::class);
+        $current = $service->startAudit('retro', null, true);
+        $this->drain();
+        $this->travel(1)->minutes();
+        $newer = $service->startAudit('retro', null, true);
+        DB::table('quest_audit_batches')->where('id', $newer->id)->update(['status' => 'stale']);
+
+        $this->assertSame([$current->id], array_column($service->latest('retro'), 'id'));
+        $service->prune();
+        $this->assertSame([$current->id], DB::table('quest_audit_batches')->where('kind', 'audit')->pluck('id')->all());
     }
 
     public function test_paged_snapshot_verification_lazy_geometry_and_resumable_audit_complete_with_exact_progress(): void

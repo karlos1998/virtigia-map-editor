@@ -430,15 +430,15 @@ class QuestSafetyAnalyzer
                     foreach (array_keys($reachable['regions']) as $region) {
                         $point = $navigator->representative($region);
                         if (! isset($reachable['can_return'][$region])) {
-                            $add([...$s, 'position' => $point], $id, [['type' => 'leave_through_directed_passage', 'from' => $s['position'], 'to' => $point, 'route' => $reachable['routes'][$region] ?? []]], 'map_exit');
+                            $add([...$s, 'position' => $point], $id, [['type' => 'leave_through_directed_passage', 'from' => $s['position'], 'to' => $point, 'route_of' => [$id, 'region', $region]]], 'map_exit');
                         }
                         $respawn = $navigator->respawn($point);
                         if ($respawn !== null) {
-                            $add([...$s, 'position' => $respawn], $id, [['type' => 'death_on_route', 'from' => $point, 'to' => $respawn, 'route' => $reachable['routes'][$region] ?? []]], 'death');
+                            $add([...$s, 'position' => $respawn], $id, [['type' => 'death_on_route', 'from' => $point, 'to' => $respawn, 'route_of' => [$id, 'region', $region]]], 'death');
                         }
                     }
                 }
-                foreach ($reachable['npcs'] as $npc) {
+                foreach ($reachable['npcs'] as $npcKey => $npc) {
                     if (! isset($allowed[$npc['dialog_id'] ?? 0])) {
                         continue;
                     }
@@ -449,7 +449,7 @@ class QuestSafetyAnalyzer
                     $at = [...$s, 'position' => $npc['approach'], 'npc' => $npc['id']];
                     foreach ($machine->edges($world->edgesByNode[$start] ?? [], $at) as $edge) {
                         foreach ($machine->enter($edge, $at) as $result) {
-                            $process($result, $id, [['type' => 'visit', 'npc_id' => $npc['id'], 'dialog_id' => $npc['dialog_id'], 'from' => $s['position'], 'to' => $npc['approach'], 'route' => $npc['route']]]);
+                            $process($result, $id, [['type' => 'visit', 'npc_id' => $npc['id'], 'dialog_id' => $npc['dialog_id'], 'from' => $s['position'], 'to' => $npc['approach'], 'route_of' => [$id, 'npc', $npcKey]]]);
                         }
                     }
                 }
@@ -610,7 +610,7 @@ class QuestSafetyAnalyzer
                 if (array_filter($ids, fn ($id) => isset($canFinish[$id])) !== []) {
                     continue;
                 }
-                $issues['profile:'.$profile] = ['fingerprint' => hash('sha256', $questId.':profile:'.$profile), 'code' => 'profile_no_completion', 'severity' => 'error', 'certainty' => $uncertainty === [] && ! $incomplete ? 'confirmed_in_model' : 'suspected', 'quest_id' => $questId, 'step_id' => null, 'dialog_id' => null, 'node_id' => null, 'title' => 'Brak zakończenia dla profilu '.$profile, 'message' => 'Inne badane profile mogą zakończyć zadanie. Ten profil nie ma drogi do końca w zbadanym grafie.', 'trace' => $this->trace($ids[0], $parents), 'routes' => [], 'assumptions' => $uncertainty, 'professions' => [explode(':', $profile)[0]]];
+                $issues['profile:'.$profile] = ['fingerprint' => hash('sha256', $questId.':profile:'.$profile), 'code' => 'profile_no_completion', 'severity' => 'error', 'certainty' => $uncertainty === [] && ! $incomplete ? 'confirmed_in_model' : 'suspected', 'quest_id' => $questId, 'step_id' => null, 'dialog_id' => null, 'node_id' => null, 'title' => 'Brak zakończenia dla profilu '.$profile, 'message' => 'Inne badane profile mogą zakończyć zadanie. Ten profil nie ma drogi do końca w zbadanym grafie.', 'trace' => $this->withRoutes($this->trace($ids[0], $parents), $states, $navigator), 'routes' => [], 'assumptions' => $uncertainty, 'professions' => [explode(':', $profile)[0]]];
             }
         }
         $hazardStart = (int) ($checkpoint['hazard_cursor'] ?? 0);
@@ -647,7 +647,7 @@ class QuestSafetyAnalyzer
                 'quest_id' => $questId, 'step_id' => $after['step'], 'dialog_id' => $world->data['nodes'][$before['node']]['dialog_id'] ?? null, 'node_id' => $before['node'],
                 'title' => 'Brak drogi wznowienia: '.(['death' => 'po śmierci', 'battle_loss' => 'po przegranej walce', 'loot_rejected' => 'po nieodebraniu łupu', 'item_loss' => 'po utracie przedmiotu', 'interruption' => 'po przerwaniu rozmowy', 'voluntary_exit' => 'po wyjściu zwojem', 'map_exit' => 'po opuszczeniu lokacji przejściem', 'deposit_closed' => 'po odłożeniu przedmiotu i zamknięciu depozytu', 'progress_branch' => 'po wyborze odpowiedzi zmieniającej etap'][$hazard['event']] ?? $hazard['event']),
                 'message' => 'Przed zdarzeniem istnieje droga do końca. Po nim wyszukiwanie nie znajduje zakończenia, również po ponownej rozmowie, odzyskaniu przedmiotu i skorzystaniu z dostępnych przejść.',
-                'scenario' => $hazard['event'], 'before' => $before, 'after' => $after, 'trace' => [...$trace, ...$hazard['trace']], 'routes' => $route,
+                'scenario' => $hazard['event'], 'before' => $before, 'after' => $after, 'trace' => $this->withRoutes([...$trace, ...$hazard['trace']], $states, $navigator), 'routes' => $route,
                 'return_diagnostics' => $this->diagnose($world, $after, $navigator, $related),
                 'professions' => [$after['profession']], 'assumptions' => $uncertainty,
                 'suggestion' => 'Dodaj dostępne na tym etapie ponowne wejście, wydanie przedmiotu lub ponowienie walki. Sprawdź wskazaną drogę i stan po zdarzeniu.'];
@@ -737,6 +737,26 @@ class QuestSafetyAnalyzer
         sort($chosen);
 
         return $chosen;
+    }
+
+    /**
+     * BFS edges keep only a reference to their route (parent state + region or NPC), because routes are
+     * deterministic per state and storing them on every edge made checkpoints tens of MB. Expand them for reports only.
+     */
+    private function withRoutes(array $trace, array $states, WorldNavigator $navigator): array
+    {
+        foreach ($trace as &$entry) {
+            if (! isset($entry['route_of'])) {
+                continue;
+            }
+            [$stateId, $kind, $key] = $entry['route_of'];
+            $reachable = isset($states[$stateId]) ? $navigator->reachable($states[$stateId]) : ['routes' => [], 'npcs' => []];
+            $entry['route'] = $kind === 'npc' ? ($reachable['npcs'][$key]['route'] ?? []) : ($reachable['routes'][$key] ?? []);
+            unset($entry['route_of']);
+        }
+        unset($entry);
+
+        return $trace;
     }
 
     private function trace(int $id, array $parents): array
