@@ -40,6 +40,7 @@ use App\Services\BaseNpcService;
 use App\Services\DialogLayoutService;
 use App\Services\HotelService;
 use App\Services\MapService;
+use App\Services\NpcTileBlocking;
 use App\Services\OutfitAssetService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -97,6 +98,7 @@ class AiChangeSetService
         private readonly OutfitAssetService $outfits,
         private readonly MapBundleCopyService $mapBundles,
         private readonly HotelService $hotels,
+        private readonly MapReachabilityService $mapReachability,
     ) {}
 
     /** @param array<int, array<string, mixed>> $operations */
@@ -784,6 +786,10 @@ class AiChangeSetService
             }
 
             $this->validateExistingItemReferences($operation, $prefix, $errors);
+        }
+
+        if ($errors === []) {
+            $this->validateNpcPlacementReachability($operations, $errors, $warnings);
         }
 
         if (array_intersect($deletedTransitionIds, $hotelDoorReferences) !== []) {
@@ -2108,6 +2114,104 @@ class AiChangeSetService
                 || ! is_string($node['hotel_key'])
                 || ! in_array($node['hotel_key'], $hotelKeys, true)) {
                 $errors[] = "{$prefix}: hotel_key wymaga węzła typu hotel i musi wskazywać hotel utworzony wcześniej w tym commicie.";
+            }
+        }
+    }
+
+    /**
+     * Blocking NPCs placed or moved onto existing maps must stay reachable and must not wall off transitions, NPCs or entrances.
+     *
+     * @param  array<int, array<string, mixed>>  $operations
+     * @param  array<int, string>  $errors
+     * @param  array<int, string>  $warnings
+     */
+    private function validateNpcPlacementReachability(array $operations, array &$errors, array &$warnings): void
+    {
+        $createdBaseNpcs = [];
+        foreach ($operations as $operation) {
+            if ($operation['type'] === 'create_base_npc' && isset($operation['key'])) {
+                $createdBaseNpcs[$operation['key']] = ['type' => $operation['data']['type'] ?? 0, 'category' => $operation['data']['category'] ?? null];
+            }
+        }
+        $baseNpcIds = array_filter(array_map(fn (array $operation): mixed => $operation['type'] === 'place_npc' ? ($operation['base_npc_id'] ?? null) : null, $operations), 'is_int');
+        $baseNpcs = BaseNpc::query()->whereIn('id', $baseNpcIds)->get(['id', 'type', 'category'])->keyBy('id');
+        $movedNpcs = Npc::query()
+            ->whereIn('id', array_filter(array_map(fn (array $operation): mixed => $operation['type'] === 'move_npc_location' ? ($operation['npc_id'] ?? null) : null, $operations), 'is_int'))
+            ->with('base:id,type,category')
+            ->get(['id', 'base_npc_id'])
+            ->keyBy('id');
+
+        $placementsByMap = [];
+        foreach ($operations as $index => $operation) {
+            $prefix = 'Operacja '.($index + 1);
+            if ($operation['type'] === 'place_npc') {
+                $base = isset($operation['base_npc_key'])
+                    ? ($createdBaseNpcs[$operation['base_npc_key']] ?? null)
+                    : $baseNpcs->get($operation['base_npc_id'] ?? 0)?->only(['type', 'category']);
+                if ($base === null || ! NpcTileBlocking::blocksTile($base['type'])) {
+                    continue;
+                }
+                foreach ((array) ($operation['locations'] ?? []) as $locationIndex => $location) {
+                    if (is_int($location['map_id'] ?? null) && is_int($location['x'] ?? null) && is_int($location['y'] ?? null)) {
+                        $placementsByMap[$location['map_id']][] = [
+                            'x' => $location['x'],
+                            'y' => $location['y'],
+                            'label' => "{$prefix}, lokalizacja ".($locationIndex + 1),
+                            'category' => NpcTileBlocking::isMob($base['category']) ? 'MOB' : 'NPC',
+                            'move' => false,
+                        ];
+                    }
+                }
+            }
+            if ($operation['type'] === 'move_npc_location') {
+                $base = $movedNpcs->get($operation['npc_id'] ?? 0)?->base;
+                $data = $operation['data'] ?? [];
+                if ($base === null || ! NpcTileBlocking::blocksTile($base->type) || ! is_int($data['map_id'] ?? null)) {
+                    continue;
+                }
+                $placementsByMap[$data['map_id']][] = [
+                    'x' => (int) $data['x'],
+                    'y' => (int) $data['y'],
+                    'label' => $prefix,
+                    'category' => NpcTileBlocking::isMob($base->category) ? 'MOB' : 'NPC',
+                    'move' => true,
+                ];
+            }
+        }
+
+        $ignoredLocationIds = $this->movingLocationIds($operations);
+        $alreadyValidatedForMoves = ['out_of_bounds', 'tile_blocked_by_collision', 'tile_occupied_by_npc', 'duplicate_tile', 'tile_is_transition'];
+        foreach ($placementsByMap as $mapId => $placements) {
+            $map = GameMap::query()->find($mapId);
+            if ($map === null) {
+                continue;
+            }
+            $check = $this->mapReachability->checkPlacements($this->mapReachability->context($map), $placements, null, 0, $ignoredLocationIds);
+            if (! $check['checked']) {
+                $warnings[] = "Mapa [{$map->name}]: nie sprawdzono osiągalności stawianych NPC/mobów. {$check['errors'][0]}";
+
+                continue;
+            }
+            foreach ($check['placements'] as $row) {
+                $placement = $placements[$row['index']];
+                foreach ($row['errors'] as $code) {
+                    if ($placement['move'] && in_array($code, $alreadyValidatedForMoves, true)) {
+                        continue;
+                    }
+                    $message = "{$placement['label']}: pole ({$row['x']},{$row['y']}) na mapie [{$map->name}] – ".$this->mapReachability->placementMessage($code);
+                    if (in_array($code, ['unreachable', 'enclosed_by_other_placements'], true) && $placement['category'] !== 'MOB') {
+                        $warnings[] = $message;
+                    } else {
+                        $errors[] = $message;
+                    }
+                }
+            }
+            $described = $this->mapReachability->describeCutOff($check['cut_off']);
+            foreach ($described['errors'] as $message) {
+                $errors[] = "Mapa [{$map->name}]: {$message} Sprawdź pozycje narzędziem check_mob_placements.";
+            }
+            foreach ($described['warnings'] as $message) {
+                $warnings[] = "Mapa [{$map->name}]: {$message}";
             }
         }
     }
