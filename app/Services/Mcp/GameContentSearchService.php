@@ -750,6 +750,7 @@ class GameContentSearchService
                 'new BaseNPC definitions from supplied PNG/GIF graphics and placed NPCs',
                 'get_base_npc_loot reads stored loot policies; update_base_npc_loot requires existing base_npc_id, item_id and boolean data.destroy_on_level_gap plus expected_destroy_on_level_gap; updates one relation with stale-state protection and guarded revert',
                 'update_base_npc with existing base_npc_id and data.guaranteed_loot plus required boolean expected_guaranteed_loot; changes only the global BaseNPC loot flag, with guarded apply and revert',
+                'rename_base_npc with existing base_npc_id, data.name and required data.expected_name read from search_game_content; renames the shared BaseNPC without changing placements, dialog, graphics, stats or loot; guarded apply and revert',
                 'BaseItems, shop inventory slots and BaseNPC loot membership',
                 'directed map transitions with coordinates, level ranges and required BaseItems',
             ],

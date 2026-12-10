@@ -86,6 +86,7 @@ class AiChangeSetService
         'update_map_collisions',
         'create_base_npc',
         'update_base_npc',
+        'rename_base_npc',
         'create_map_transition',
         'update_map_transition',
         'delete_map_transition',
@@ -329,10 +330,17 @@ class AiChangeSetService
 
             NpcGroup::query()->whereKey(data_get($result, 'created.npc_groups', []))->delete();
 
+            $lootUpdatedNpcIds = array_column(array_filter($changeSet->operations ?? [], fn (array $operation): bool => $operation['type'] === 'update_base_npc'), 'base_npc_id');
             foreach (data_get($before, 'base_npcs', []) as $snapshot) {
-                BaseNpc::query()->findOrFail($snapshot['id'])->forceFill([
-                    'guaranteed_loot' => $snapshot['guaranteed_loot'],
-                ])->save();
+                $renamed = in_array($snapshot['id'], $result['renamed_base_npcs'] ?? [], true);
+                $fields = [];
+                if (! $renamed || in_array($snapshot['id'], $lootUpdatedNpcIds, true)) {
+                    $fields['guaranteed_loot'] = $snapshot['guaranteed_loot'];
+                }
+                if ($renamed) {
+                    $fields['name'] = $snapshot['name'];
+                }
+                BaseNpc::query()->findOrFail($snapshot['id'])->forceFill($fields)->save();
             }
 
             foreach (data_get($before, 'base_npc_loots', []) as $snapshot) {
@@ -717,6 +725,26 @@ class AiChangeSetService
 
             if ($type === 'update_base_npc') {
                 $this->validateBaseNpcLootSettings($operation, $prefix, $errors);
+            }
+
+            if ($type === 'rename_base_npc') {
+                $validator = Validator::make($operation, [
+                    'base_npc_id' => ['required', 'integer', 'min:1'],
+                    'data' => ['required', 'array:name,expected_name'],
+                    'data.name' => ['required', 'string', 'max:255'],
+                    'data.expected_name' => ['required', 'string', 'max:255'],
+                ]);
+                foreach ($validator->errors()->all() as $error) {
+                    $errors[] = "{$prefix}: {$error}";
+                }
+                if ($validator->passes()) {
+                    $baseNpc = BaseNpc::query()->find($operation['base_npc_id']);
+                    if ($baseNpc === null) {
+                        $errors[] = "{$prefix}: base_npc_id nie wskazuje istniejącego BaseNPC.";
+                    } elseif ($baseNpc->name !== $data['expected_name']) {
+                        $errors[] = "{$prefix}: aktualna nazwa BaseNPC różni się od expected_name.";
+                    }
+                }
             }
 
             if ($type === 'create_quest') {
@@ -3074,6 +3102,17 @@ class AiChangeSetService
                 $before['base_npcs'][(string) $npc->id] ??= $this->snapshotBaseNpc($npc);
                 $npc->forceFill(['guaranteed_loot' => $operation['data']['guaranteed_loot']])->save();
                 $result['updated']['base_npcs'][] = $npc->id;
+            }
+
+            if ($operation['type'] === 'rename_base_npc') {
+                $npc = BaseNpc::query()->lockForUpdate()->findOrFail($operation['base_npc_id']);
+                if ($npc->name !== $operation['data']['expected_name']) {
+                    throw ValidationException::withMessages(['operations' => 'Nazwa BaseNPC zmieniła się przed zastosowaniem szkicu.']);
+                }
+                $before['base_npcs'][(string) $npc->id] ??= $this->snapshotBaseNpc($npc);
+                $npc->forceFill(['name' => $operation['data']['name']])->save();
+                $result['updated']['base_npcs'][] = $npc->id;
+                $result['renamed_base_npcs'][] = $npc->id;
             }
 
             if ($operation['type'] === 'attach_item_to_base_npc_loot') {

@@ -11,7 +11,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 
-#[Description('Validate and save a previewable Virtigia content change set. This never changes game-world data. Supports create_npc_group with data.map_id and data.npc_ids in group-only batches after check_mob_group; every pair needs a clear collision line and an exact path of at most 8 steps. Supports create_shop with explicit pricing and temporary shop_key references for inventory/dialog nodes, copy_map_bundle for cross-world map, asset, NPC and transition copying, same-world clone_map, create_hotel with assigned room entrances, map creation, renaming, image replacement and collisions, BaseNPC creation from supplied graphics and guarded update_base_npc for guaranteed_loot (requires expected_guaranteed_loot), directed transitions, quests, dialogs, placed NPCs and guarded single-location NPC moves, BaseItems including clones with new outfit uploads, shops and loot. In profession nodes set each option label to its exact enum code (w, p, m, b, t, h), once per code.')]
+#[Description('Validate and save a previewable Virtigia content change set. This never changes game-world data. Supports rename_base_npc with existing base_npc_id and data.name plus required data.expected_name, preserving every other field with guarded apply and revert. Supports create_npc_group with data.map_id and data.npc_ids in group-only batches after check_mob_group; every pair needs a clear collision line and an exact path of at most 8 steps. Supports create_shop with explicit pricing and temporary shop_key references for inventory/dialog nodes, copy_map_bundle for cross-world map, asset, NPC and transition copying, same-world clone_map, create_hotel with assigned room entrances, map creation, renaming, image replacement and collisions, BaseNPC creation from supplied graphics and guarded update_base_npc for guaranteed_loot (requires expected_guaranteed_loot), directed transitions, quests, dialogs, placed NPCs and guarded single-location NPC moves, BaseItems including clones with new outfit uploads, shops and loot. In profession nodes set each option label to its exact enum code (w, p, m, b, t, h), once per code.')]
 class DraftChangeSetTool extends VirtigiaTool
 {
     protected string $name = 'draft_change_set';
@@ -91,6 +91,7 @@ class DraftChangeSetTool extends VirtigiaTool
                         'update_map_collisions',
                         'create_base_npc',
                         'update_base_npc',
+                        'rename_base_npc',
                         'create_map_transition',
                         'update_map_transition',
                         'delete_map_transition',
@@ -140,7 +141,7 @@ class DraftChangeSetTool extends VirtigiaTool
                         'x' => $schema->integer()->min(0),
                         'y' => $schema->integer()->min(0),
                         'expected_src' => $schema->string()->description('Required current map graphic path for update_map_image. Supply image_data_uri with exactly the existing map pixel dimensions.'),
-                        'expected_name' => $schema->string()->description('Optional current name to verify when using rename_map.'),
+                        'expected_name' => $schema->string()->description('Required current BaseNPC name for rename_base_npc, optional current map name for rename_map. Stale values are rejected.'),
                         'steps' => $schema->array()->items($schema->object([
                             'key' => $schema->string()->description('Required for a step in create_quest.'),
                             'step_id' => $schema->integer()->min(1)->description('Required for a step in patch_quest.'),

@@ -92,6 +92,7 @@ class VirtigiaContentServerTest extends TestCase
         $this->assertContains('create_hotel', $operationTypes);
         $this->assertContains('create_shop', $operationTypes);
         $this->assertContains('update_base_npc', $operationTypes);
+        $this->assertContains('rename_base_npc', $operationTypes);
         $this->assertContains('update_base_npc_loot', $operationTypes);
         $this->assertContains('get_base_npc_loot', $toolNames);
         $this->assertArrayHasKey('shop_key', data_get($draftSchema, 'properties.operations.items.properties'));
