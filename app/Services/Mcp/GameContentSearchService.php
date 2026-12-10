@@ -155,6 +155,8 @@ class GameContentSearchService
                     'name' => $npc->base?->name,
                     'base_npc_id' => $npc->base_npc_id,
                     'base_npc_src' => $npc->base?->src,
+                    'group_id' => $npc->group_id === null ? null : (int) $npc->group_id,
+                    'enabled' => (bool) $npc->enabled,
                     'dialog' => $npc->dialog ? ['id' => $npc->dialog->id, 'name' => $npc->dialog->name] : null,
                     'locations' => $npc->locations->map(fn ($location): array => [
                         'id' => $location->id,

@@ -23,6 +23,7 @@ use App\Models\HotelRoom;
 use App\Models\Map as GameMap;
 use App\Models\MobSpecies;
 use App\Models\Npc;
+use App\Models\NpcGroup;
 use App\Models\NpcLocation;
 use App\Models\Quest;
 use App\Models\QuestStep;
@@ -65,6 +66,7 @@ class AiChangeSetService
         'patch_dialog',
         'assign_dialog_to_npc',
         'place_npc',
+        'create_npc_group',
         'move_npc_location',
         'remove_npc_location',
         'create_base_item',
@@ -99,6 +101,7 @@ class AiChangeSetService
         private readonly MapBundleCopyService $mapBundles,
         private readonly HotelService $hotels,
         private readonly MapReachabilityService $mapReachability,
+        private readonly MobGroupService $mobGroups,
     ) {}
 
     /** @param array<int, array<string, mixed>> $operations */
@@ -162,6 +165,10 @@ class AiChangeSetService
 
         if (data_get($changeSet->validation, 'hotel_room_fingerprint') !== data_get($validation, 'hotel_room_fingerprint')) {
             throw ValidationException::withMessages(['operations' => 'Lista pokoi hotelu zmieniła się od przygotowania szkicu.']);
+        }
+
+        if (data_get($changeSet->validation, 'mob_groups.fingerprint') !== data_get($validation, 'mob_groups.fingerprint')) {
+            throw ValidationException::withMessages(['operations' => 'Kolizje, pozycje lub członkowie grup zmienili się od przygotowania szkicu. Przygotuj nowy szkic.']);
         }
 
         $claimed = AiChangeSet::query()->whereKey($changeSetId)
@@ -245,6 +252,16 @@ class AiChangeSetService
             $result = $changeSet->result ?? [];
             $before = $changeSet->before_snapshot ?? [];
 
+            if ($result['npc_group_batch'] ?? false) {
+                NpcGroup::query()->whereKey($result['created']['npc_groups'])->orderBy('id')->lockForUpdate()->get();
+                Npc::query()->whereKey($result['updated']['npcs'])->orWhereIn('group_id', $result['created']['npc_groups'])->orderBy('id')->lockForUpdate()->get();
+                NpcLocation::query()->whereIn('npc_id', $result['updated']['npcs'])->orderBy('id')->lockForUpdate()->get();
+                if ($this->canonicalJson($this->snapshotTouchedEntities($result)) !== $this->canonicalJson($changeSet->after_snapshot ?? [])) {
+                    throw ValidationException::withMessages(['change_set' => 'Grupa lub jej członkowie zmienili się przed cofnięciem zmian.']);
+                }
+                $this->assertCreatedEntitiesHaveNoOutsideReferences($result);
+            }
+
             if (data_get($result, 'updated.base_npc_loots', []) !== []) {
                 BaseNpcLoot::query()->whereKey($result['updated']['base_npc_loots'])->orderBy('id')->lockForUpdate()->get();
                 if ($this->canonicalJson($this->snapshotTouchedEntities($result)) !== $this->canonicalJson($changeSet->after_snapshot ?? [])) {
@@ -303,8 +320,14 @@ class AiChangeSetService
             }
 
             foreach (data_get($before, 'npcs', []) as $snapshot) {
-                $this->restoreNpc($snapshot, rawAttributes: $result['map_bundle'] ?? false);
+                if ($result['npc_group_batch'] ?? false) {
+                    Npc::query()->findOrFail($snapshot['id'])->forceFill(Arr::only($snapshot, ['group_id', 'manually_group_detached']))->save();
+                } else {
+                    $this->restoreNpc($snapshot, rawAttributes: $result['map_bundle'] ?? false);
+                }
             }
+
+            NpcGroup::query()->whereKey(data_get($result, 'created.npc_groups', []))->delete();
 
             foreach (data_get($before, 'base_npcs', []) as $snapshot) {
                 BaseNpc::query()->findOrFail($snapshot['id'])->forceFill([
@@ -481,6 +504,22 @@ class AiChangeSetService
 
         if ($errors !== []) {
             return ['valid' => false, 'errors' => $errors, 'warnings' => $warnings];
+        }
+
+        try {
+            $this->mobGroups->assertUngroupedSpatialEdits($operations);
+        } catch (ValidationException $exception) {
+            return ['valid' => false, 'errors' => $exception->validator->errors()->all(), 'warnings' => []];
+        }
+
+        if (in_array('create_npc_group', array_column($operations, 'type'), true)) {
+            try {
+                $plan = $this->mobGroups->plan($operations);
+            } catch (ValidationException $exception) {
+                return ['valid' => false, 'errors' => $exception->validator->errors()->all(), 'warnings' => []];
+            }
+
+            return ['valid' => true, 'errors' => [], 'warnings' => [], 'mob_groups' => $plan];
         }
 
         if (in_array('copy_map_bundle', array_column($operations, 'type'), true)) {
@@ -2521,6 +2560,28 @@ class AiChangeSetService
         $before = ['quests' => [], 'dialogs' => [], 'npcs' => [], 'base_npcs' => [], 'base_items' => [], 'map_transitions' => [], 'maps' => []];
 
         $firstOperation = reset($operations);
+        $this->mobGroups->assertUngroupedSpatialEdits($operations, lock: true);
+        if ($firstOperation['type'] === 'create_npc_group') {
+            $plan = $this->mobGroups->plan($operations, lock: true);
+            if ($plan['fingerprint'] !== data_get($changeSet->validation, 'mob_groups.fingerprint')) {
+                throw ValidationException::withMessages(['operations' => 'Dane grup zmieniły się przed zapisem. Przygotuj nowy szkic.']);
+            }
+            $result['npc_group_batch'] = true;
+            $result['created']['npc_groups'] = [];
+            foreach ($plan['groups'] as $groupPlan) {
+                $group = NpcGroup::query()->create();
+                $result['created']['npc_groups'][] = (int) $group->id;
+                foreach ($groupPlan['members'] as $member) {
+                    $npc = Npc::query()->findOrFail($member['npc_id']);
+                    $before['npcs'][(string) $npc->id] = $this->snapshotNpc($npc);
+                    $npc->forceFill(['group_id' => $group->id, 'manually_group_detached' => false])->save();
+                    $result['updated']['npcs'][] = (int) $npc->id;
+                }
+            }
+
+            return [$result, $before, $this->snapshotTouchedEntities($result)];
+        }
+
         if ($firstOperation['type'] === 'copy_map_bundle') {
             $plan = $this->mapBundles->plan($firstOperation['data'], lockLinkedMaps: true);
             if ($plan['fingerprint'] !== data_get($changeSet->validation, 'map_bundle.fingerprint')) {
@@ -3419,6 +3480,12 @@ class AiChangeSetService
             ];
         }
 
+        $groupSnapshots = [];
+        if (data_get($result, 'created.npc_groups', []) !== []) {
+            $groupSnapshots['npc_groups'] = NpcGroup::query()->whereKey($result['created']['npc_groups'])
+                ->with(['npcs' => fn ($query) => $query->orderBy('id')])->orderBy('id')->get()
+                ->map(fn (NpcGroup $group): array => ['id' => (int) $group->id, 'npc_ids' => $group->npcs->pluck('id')->all()])->all();
+        }
         $shopSnapshots = [];
         if (data_get($result, 'created.shops', []) !== []) {
             $shopSnapshots['shops'] = Shop::query()->whereKey($result['created']['shops'])->orderBy('id')->get()->map->getAttributes()->all();
@@ -3440,6 +3507,7 @@ class AiChangeSetService
 
         return [
             ...$bundleSnapshots,
+            ...$groupSnapshots,
             ...$hotelSnapshots,
             ...$shopSnapshots,
             'quests' => Quest::query()->whereIn('id', $questIds)->orderBy('id')->get()
@@ -3844,6 +3912,10 @@ class AiChangeSetService
 
     private function assertCreatedEntitiesHaveNoOutsideReferences(array $result): void
     {
+        if (Npc::query()->whereIn('group_id', data_get($result, 'created.npc_groups', []))
+            ->whereNotIn('id', data_get($result, 'updated.npcs', []))->exists()) {
+            throw ValidationException::withMessages(['change_set' => 'Do utworzonej grupy dołączono później innego NPC.']);
+        }
         $createdTransitionIds = data_get($result, 'created.map_transitions', []);
         $createdHotelRoomIds = data_get($result, 'created.hotel_rooms', []);
         if (HotelRoom::query()->whereIn('door_id', $createdTransitionIds)->whereNotIn('id', $createdHotelRoomIds)->exists()) {

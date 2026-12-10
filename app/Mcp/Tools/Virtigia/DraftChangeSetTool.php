@@ -11,7 +11,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 
-#[Description('Validate and save a previewable Virtigia content change set. This never changes game-world data. Supports create_shop with explicit pricing and temporary shop_key references for inventory/dialog nodes, copy_map_bundle for cross-world map, asset, NPC and transition copying, same-world clone_map, create_hotel with assigned room entrances, map creation, renaming, image replacement and collisions, BaseNPC creation from supplied graphics and guarded update_base_npc for guaranteed_loot (requires expected_guaranteed_loot), directed transitions, quests, dialogs, placed NPCs and guarded single-location NPC moves, BaseItems including clones with new outfit uploads, shops and loot. In profession nodes set each option label to its exact enum code (w, p, m, b, t, h), once per code.')]
+#[Description('Validate and save a previewable Virtigia content change set. This never changes game-world data. Supports create_npc_group with data.map_id and data.npc_ids in group-only batches after check_mob_group; every pair needs a clear collision line and an exact path of at most 8 steps. Supports create_shop with explicit pricing and temporary shop_key references for inventory/dialog nodes, copy_map_bundle for cross-world map, asset, NPC and transition copying, same-world clone_map, create_hotel with assigned room entrances, map creation, renaming, image replacement and collisions, BaseNPC creation from supplied graphics and guarded update_base_npc for guaranteed_loot (requires expected_guaranteed_loot), directed transitions, quests, dialogs, placed NPCs and guarded single-location NPC moves, BaseItems including clones with new outfit uploads, shops and loot. In profession nodes set each option label to its exact enum code (w, p, m, b, t, h), once per code.')]
 class DraftChangeSetTool extends VirtigiaTool
 {
     protected string $name = 'draft_change_set';
@@ -71,6 +71,7 @@ class DraftChangeSetTool extends VirtigiaTool
                         'patch_dialog',
                         'assign_dialog_to_npc',
                         'place_npc',
+                        'create_npc_group',
                         'move_npc_location',
                         'remove_npc_location',
                         'create_base_item',
@@ -134,7 +135,8 @@ class DraftChangeSetTool extends VirtigiaTool
                         'expected_map_id' => $schema->integer()->min(1),
                         'expected_x' => $schema->integer()->min(0),
                         'expected_y' => $schema->integer()->min(0),
-                        'map_id' => $schema->integer()->min(1)->description('move_npc_location destination map. Supply x and y plus required expected_map_id/expected_x/expected_y guards.'),
+                        'map_id' => $schema->integer()->min(1)->description('create_npc_group: map containing all members; move_npc_location: destination map with expected position guards.'),
+                        'npc_ids' => $schema->array()->items($schema->integer()->min(1))->min(2)->max(10)->description('create_npc_group: 2–10 existing ungrouped mob NPC IDs, each with one spawn. Use check_mob_group first. Group-only batch; every pair needs a clear line and a path of at most 8 steps.'),
                         'x' => $schema->integer()->min(0),
                         'y' => $schema->integer()->min(0),
                         'expected_src' => $schema->string()->description('Required current map graphic path for update_map_image. Supply image_data_uri with exactly the existing map pixel dimensions.'),

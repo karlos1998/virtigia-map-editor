@@ -98,8 +98,11 @@ class VirtigiaContentServerTest extends TestCase
         $this->assertContains('replace_hotel_rooms', $operationTypes);
         $this->assertContains('move_npc_location', $operationTypes);
         $this->assertContains('remove_npc_location', $operationTypes);
+        $this->assertContains('create_npc_group', $operationTypes);
+        $this->assertContains('check_mob_group', $toolNames);
         $operationData = data_get($draftSchema, 'properties.operations.items.properties.data.properties');
         $this->assertArrayHasKey('buy_price_percent', $operationData);
+        $this->assertArrayHasKey('npc_ids', $operationData);
         $this->assertArrayHasKey('currency_item_key', $operationData);
         $this->assertArrayHasKey('replace_map_ids', $operationData);
         $this->assertArrayHasKey('npc_links', $operationData);
@@ -2381,6 +2384,7 @@ class VirtigiaContentServerTest extends TestCase
             'map transitions' => [InspectMapTransitionsTool::class, 'inspect_map_transitions'],
             'map reachability' => [\App\Mcp\Tools\Virtigia\CheckMapReachabilityTool::class, 'check_map_reachability'],
             'mob placements' => [\App\Mcp\Tools\Virtigia\CheckMobPlacementsTool::class, 'check_mob_placements'],
+            'mob group' => [\App\Mcp\Tools\Virtigia\CheckMobGroupTool::class, 'check_mob_group'],
             'base item' => [GetBaseItemTool::class, 'get_base_item'],
             'base npc loot' => [GetBaseNpcLootTool::class, 'get_base_npc_loot'],
             'shop inventory' => [GetShopInventoryTool::class, 'get_shop_inventory'],
