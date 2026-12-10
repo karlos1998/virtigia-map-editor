@@ -2379,6 +2379,8 @@ class VirtigiaContentServerTest extends TestCase
             'visual references' => [BrowseVisualReferencesTool::class, 'browse_visual_references'],
             'map' => [InspectMapTool::class, 'inspect_map'],
             'map transitions' => [InspectMapTransitionsTool::class, 'inspect_map_transitions'],
+            'map reachability' => [\App\Mcp\Tools\Virtigia\CheckMapReachabilityTool::class, 'check_map_reachability'],
+            'mob placements' => [\App\Mcp\Tools\Virtigia\CheckMobPlacementsTool::class, 'check_mob_placements'],
             'base item' => [GetBaseItemTool::class, 'get_base_item'],
             'base npc loot' => [GetBaseNpcLootTool::class, 'get_base_npc_loot'],
             'shop inventory' => [GetShopInventoryTool::class, 'get_shop_inventory'],

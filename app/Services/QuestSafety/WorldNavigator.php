@@ -3,6 +3,7 @@
 namespace App\Services\QuestSafety;
 
 use App\Services\GridPathfinder;
+use App\Services\NpcTileBlocking;
 
 class WorldNavigator
 {
@@ -31,7 +32,7 @@ class WorldNavigator
             if (($npc['base']['type'] ?? null) === null) {
                 $this->unknown['npc_type'] = true;
             }
-            if ((int) ($npc['base']['type'] ?? 0) === 4 || ($npc['base']['category'] ?? 'NPC') === 'MOB') {
+            if (! NpcTileBlocking::blocksRoute($npc['base']['type'] ?? null, $npc['base']['category'] ?? null)) {
                 continue;
             }
             $p = $npc['location'];
