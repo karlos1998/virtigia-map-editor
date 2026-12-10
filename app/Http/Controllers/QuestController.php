@@ -54,7 +54,9 @@ class QuestController extends Controller
         return Inertia::render('Quest/Show', [
             'quest' => QuestResource::make($quest),
             'integrity' => fn (): array => $integrity->inspect($quest->getConnection(), questId: $quest->id),
-            'safety' => fn (): array => app(\App\Services\QuestSafety\QuestSafetyService::class)->inspect($quest->getConnection(), questId: $quest->id),
+            'safetyBadge' => fn (): array => app(\App\Services\QuestSafety\QuestSafetyService::class)->questBadge($quest->getConnection(), $quest->id),
+            // Reports carry maps, traces and audit progress; the tab requests them with a partial reload.
+            'safety' => Inertia::lazy(fn (): array => app(\App\Services\QuestSafety\QuestSafetyService::class)->inspect($quest->getConnection(), questId: $quest->id)),
             'seasonalEvents' => $seasonalEventService->getAllForList(),
         ]);
     }

@@ -17,7 +17,7 @@ const scan=()=>form.post(props.questId?route('quests.safety.scan',{quest:props.q
     <section class="flex flex-col gap-4" aria-label="Audyt bezpieczeństwa questa">
         <div class="flex flex-wrap gap-3 items-center justify-between">
             <h2 class="text-xl font-semibold">Problemy z postępem questa</h2>
-            <div class="flex flex-wrap gap-2"><Button label="Zleć pełny audyt" icon="pi pi-search" :disabled="!safety.available" :loading="form.processing" @click="scan" /><Button label="Odśwież wyniki" text icon="pi pi-refresh" @click="router.reload({preserveScroll:true})" /></div>
+            <div class="flex flex-wrap gap-2"><Button label="Zleć pełny audyt" icon="pi pi-search" :disabled="!safety.available" :loading="form.processing" @click="scan" /><Button label="Odśwież wyniki" text icon="pi pi-refresh" @click="router.reload({only:['safety','safetyBadge'],preserveScroll:true})" /></div>
         </div>
         <p>Analiza obejmuje stan gracza, dialogi, przedmioty, kolizje, NPC, skierowane przejścia i próby wznowienia po zdarzeniach. Znalezienie poprawnej solucji nie oznacza braku blokad.</p>
         <QuestAuditProgress :batches="safety.batches??[]" />

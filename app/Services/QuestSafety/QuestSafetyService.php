@@ -170,6 +170,24 @@ class QuestSafetyService
             'issues' => $issues->map(fn (QuestSafetyIssue $i) => [...$i->withoutRelations()->toArray(), 'history' => $i->events->toArray()])->all()];
     }
 
+    /**
+     * Cheap summary for the quest tab label, without loading report payloads.
+     *
+     * @return array{available: bool, open_issues: int, status: ?string, fresh: bool}
+     */
+    public function questBadge(Connection $connection, int $questId): array
+    {
+        if (! $this->available($connection)) {
+            return ['available' => false, 'open_issues' => 0, 'status' => null, 'fresh' => false];
+        }
+        $report = QuestSafetyReport::on($connection->getName())->select(['quest_id', 'status', 'source_hash', 'config_hash', 'analyzer_version'])->find($questId);
+
+        return ['available' => true,
+            'open_issues' => QuestSafetyIssue::on($connection->getName())->where('quest_id', $questId)->where('is_present', true)->whereIn('status', ['new', 'confirmed'])->count(),
+            'status' => $report?->status,
+            'fresh' => $report?->isFreshFor(QuestSafetyState::row($connection)->first()) ?? false];
+    }
+
     public function triage(Connection $connection, int $issueId, string $status, ?string $note, int $userId): void
     {
         $connection->transaction(function () use ($connection, $issueId, $status, $note, $userId): void {

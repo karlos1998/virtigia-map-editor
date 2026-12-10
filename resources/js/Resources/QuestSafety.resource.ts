@@ -13,3 +13,5 @@ export interface SafetyIssue {
 }
 export interface SafetyReport {quest_id:number;checked_at:string;fresh:boolean;report:{status:string;complete:boolean;version:number;uncertainty:string[];metrics:Record<string,number>;maps?:Record<number,SafetyMap>;model?:unknown;limits?:unknown}}
 export interface QuestSafety {available:boolean;state:unknown;reports:SafetyReport[];issues:SafetyIssue[];batches?:import('./QuestAuditBatch.resource').QuestAuditBatch[]}
+
+export interface QuestSafetyBadge { available: boolean; open_issues: number; status: string | null; fresh: boolean }

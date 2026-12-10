@@ -202,6 +202,18 @@ class QuestSafetyPersistenceTest extends TestCase
         $this->get(route('quest-safety.index', ['quest_id' => 1, 'status' => 'confirmed']))->assertInertia(fn (Assert $page) => $page->component('QuestSafety/Index')->has('issues.data', 1));
     }
 
+    public function test_quest_badge_counts_open_issues_without_loading_report_payloads(): void
+    {
+        $service = app(QuestSafetyService::class);
+        $this->assertSame(['available' => true, 'open_issues' => 0, 'status' => null, 'fresh' => false], $service->questBadge(DB::connection(), 1));
+
+        $this->persist($this->report());
+        $this->assertSame(['available' => true, 'open_issues' => 1, 'status' => 'analyzed', 'fresh' => true], $service->questBadge(DB::connection(), 1));
+
+        DB::table('quest_safety_issues')->update(['status' => 'ignored']);
+        $this->assertSame(0, $service->questBadge(DB::connection(), 1)['open_issues']);
+    }
+
     public function test_mcp_safety_reader_requires_exactly_one_scope_and_keeps_world_scoping(): void
     {
         $this->persist($this->report());
