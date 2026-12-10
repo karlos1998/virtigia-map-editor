@@ -6,7 +6,6 @@ use App\Models\QuestRepairPlan;
 use App\Services\Mcp\McpWorldService;
 use App\Services\QuestSafety\RepairWorkflow;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
-use Illuminate\Support\Facades\DB;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
@@ -27,7 +26,7 @@ class GetQuestRepairPlanTool extends VirtigiaTool
         $world = $this->worlds->use($data['world'] ?? null);
         $plan = QuestRepairPlan::query()->where('world', $world)->findOrFail($data['plan_id']);
         $this->workflow->authorize($request->user(), $plan);
-        $history = DB::table('quest_repair_plan_events')->where('plan_id', $plan->id)->orderBy('id')->get()->map(fn ($event) => [...(array) $event, 'payload' => json_decode($event->payload, true, flags: JSON_THROW_ON_ERROR)])->all();
+        $history = $plan->events()->orderBy('id')->get()->toArray();
 
         return Response::structured(['plan' => $plan->toArray(), 'history' => $history]);
     }

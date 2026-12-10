@@ -2,6 +2,10 @@
 
 namespace App\Services\QuestSafety;
 
+use App\Enums\QuestAuditBatchStatus;
+use App\Models\QuestAuditBatch;
+use App\Models\QuestAuditPart;
+use App\Models\QuestSafety\QuestSafetyState;
 use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -15,11 +19,11 @@ class SnapshotRepository
     public function initialize(Connection $connection): array
     {
         return $connection->transaction(function () use ($connection): array {
-            $state = $connection->table('quest_safety_state')->where('id', 1)->lockForUpdate()->first();
+            $state = QuestSafetyState::row($connection)->lockForUpdate()->first();
             if ($state === null) {
-                $connection->table('quest_safety_state')->insert(['id' => 1, 'source_hash' => str_repeat('0', 64), 'config_hash' => app(QuestSafetyService::class)->configHash(), 'analyzer_version' => QuestSafetyAnalyzer::VERSION, 'requested_at' => now(), 'is_dirty' => true, 'change_sequence' => 0, 'world_epoch' => (string) \Illuminate\Support\Str::uuid()]);
+                QuestSafetyState::on($connection->getName())->create(['id' => QuestSafetyState::ROW_ID, 'source_hash' => str_repeat('0', 64), 'config_hash' => app(QuestSafetyService::class)->configHash(), 'analyzer_version' => QuestSafetyAnalyzer::VERSION, 'requested_at' => now(), 'is_dirty' => true, 'change_sequence' => 0, 'world_epoch' => (string) \Illuminate\Support\Str::uuid()]);
             } elseif ($state->world_epoch === null) {
-                $connection->table('quest_safety_state')->where('id', 1)->update(['world_epoch' => (string) \Illuminate\Support\Str::uuid()]);
+                $state->update(['world_epoch' => (string) \Illuminate\Support\Str::uuid()]);
             }
             $tables = [];
             $missing = [];
@@ -41,27 +45,26 @@ class SnapshotRepository
 
     public function sequence(Connection $connection): int
     {
-        return (int) $connection->table('quest_safety_state')->where('id', 1)->value('change_sequence');
+        return (int) QuestSafetyState::row($connection)->value('change_sequence');
     }
 
-    public function assertCurrent(Connection $connection, object $snapshot): void
+    public function assertCurrent(Connection $connection, QuestAuditBatch $snapshot): void
     {
         if (! $this->isCurrent($connection, $snapshot)) {
             throw ValidationException::withMessages(['snapshot' => 'Dane świata zmieniły się podczas audytu. Snapshot został unieważniony.']);
         }
     }
 
-    public function isCurrent(Connection $connection, object $snapshot): bool
+    public function isCurrent(Connection $connection, QuestAuditBatch $snapshot): bool
     {
-        $context = json_decode($snapshot->context, true, flags: JSON_THROW_ON_ERROR);
-        $state = $connection->table('quest_safety_state')->where('id', 1)->first();
+        $state = QuestSafetyState::row($connection)->first();
 
-        return $state !== null && (int) $state->change_sequence === (int) $snapshot->source_sequence && $state->world_epoch === ($context['epoch'] ?? null);
+        return $state !== null && $state->change_sequence === $snapshot->source_sequence && $state->world_epoch === ($snapshot->context['epoch'] ?? null);
     }
 
     public function epoch(Connection $connection): ?string
     {
-        return $connection->table('quest_safety_state')->where('id', 1)->value('world_epoch');
+        return QuestSafetyState::row($connection)->value('world_epoch');
     }
 
     public function page(Connection $connection, array $descriptor, array $cursor): array
@@ -89,11 +92,11 @@ class SnapshotRepository
 
     public function current(Connection $connection): WorldSnapshot
     {
-        $state = $connection->table('quest_safety_state')->where('id', 1)->first();
+        $state = QuestSafetyState::row($connection)->first();
         if ($state === null || $state->is_dirty) {
             throw ValidationException::withMessages(['snapshot' => 'Brak bieżącego snapshotu. Zleć audyt i poczekaj na etap snapshotu.']);
         }
-        $snapshot = DB::table('quest_audit_batches')->where('kind', 'snapshot')->where('status', 'ready')->where('context->connection', $connection->getName())->where('source_hash', $state->source_hash)->orderByDesc('created_at')->first();
+        $snapshot = QuestAuditBatch::query()->where('kind', 'snapshot')->where('status', QuestAuditBatchStatus::READY)->where('context->connection', $connection->getName())->where('source_hash', $state->source_hash)->orderByDesc('created_at')->first();
         if ($snapshot === null) {
             throw ValidationException::withMessages(['snapshot' => 'Nie ma trwałego snapshotu dla tej wersji danych. Zleć audyt.']);
         }
@@ -114,15 +117,15 @@ class SnapshotRepository
             return $this->cachedWorld['world'];
         }
         $this->releaseWorld();
-        $snapshot = DB::table('quest_audit_batches')->where('id', $id)->where('status', 'ready')->first();
+        $snapshot = QuestAuditBatch::query()->whereKey($id)->where('status', QuestAuditBatchStatus::READY)->first();
         if ($snapshot === null) {
             throw ValidationException::withMessages(['snapshot' => 'Snapshot nie jest kompletny.']);
         }
-        $context = json_decode($snapshot->context, true, flags: JSON_THROW_ON_ERROR);
+        $context = $snapshot->context;
         $tables = array_fill_keys(WorldLoader::TABLES, []);
         $mapParts = [];
         $startMemory = memory_get_usage(true);
-        foreach (DB::table('quest_audit_parts')->where('batch_id', $id)->where('part_key', 'like', 'table:%')->lazyById(1) as $part) {
+        foreach (QuestAuditPart::query()->where('batch_id', $id)->where('part_key', 'like', 'table:%')->lazyById(1) as $part) {
             $table = substr($part->part_key, 6);
             if (! hash_equals($part->hash, hash('sha256', $part->payload))) {
                 throw ValidationException::withMessages(['snapshot' => 'Uszkodzona część snapshotu.']);
@@ -142,7 +145,7 @@ class SnapshotRepository
             if (! isset($mapParts[$map])) {
                 return null;
             }
-            $part = DB::table('quest_audit_parts')->where('id', $mapParts[$map])->first();
+            $part = QuestAuditPart::query()->find($mapParts[$map]);
             if ($part === null || ! hash_equals($part->hash, hash('sha256', $part->payload))) {
                 throw ValidationException::withMessages(['snapshot' => 'Brak lub uszkodzenie geometrii mapy.']);
             }
@@ -173,7 +176,7 @@ class SnapshotRepository
             if (! isset($index[$map])) {
                 return null;
             }
-            $part = DB::table('quest_audit_parts')->where('batch_id', $snapshot)->where('id', $index[$map])->first();
+            $part = QuestAuditPart::query()->where('batch_id', $snapshot)->find($index[$map]);
             if ($part === null || ! hash_equals($part->hash, hash('sha256', $part->payload))) {
                 throw ValidationException::withMessages(['snapshot' => 'Brak lub uszkodzenie geometrii mapy.']);
             }
@@ -196,7 +199,7 @@ class SnapshotRepository
     private function writePaged(string $batch, string $key, mixed $data): void
     {
         DB::transaction(function () use ($batch, $key, $data): void {
-            DB::table('quest_audit_parts')->where('batch_id', $batch)->where('part_key', $key)->delete();
+            QuestAuditPart::query()->where('batch_id', $batch)->where('part_key', $key)->delete();
             $ordinal = $unpacked = $compressed = 0;
             $append = function (array $piece) use ($batch, $key, &$ordinal, &$unpacked, &$compressed): void {
                 $json = json_encode($piece, JSON_THROW_ON_ERROR);
@@ -207,7 +210,7 @@ class SnapshotRepository
                     throw ValidationException::withMessages(['checkpoint' => 'Checkpoint przekracza limit rozmiaru.']);
                 }
                 $payload = base64_encode($encoded);
-                DB::table('quest_audit_parts')->insert(['batch_id' => $batch, 'part_key' => $key, 'ordinal' => $ordinal++, 'payload' => $payload, 'hash' => hash('sha256', $payload), 'bytes' => strlen($payload), 'meta' => '{"format":2}', 'created_at' => now(), 'updated_at' => now()]);
+                QuestAuditPart::query()->create(['batch_id' => $batch, 'part_key' => $key, 'ordinal' => $ordinal++, 'payload' => $payload, 'hash' => hash('sha256', $payload), 'bytes' => strlen($payload), 'meta' => ['format' => 2]]);
             };
             $wrapped = ! is_array($data);
             $fields = $wrapped ? ['value' => $data] : $data;
@@ -241,7 +244,7 @@ class SnapshotRepository
         $unpacked = $compressed = 0;
         $manifest = [];
         $complete = false;
-        foreach (DB::table('quest_audit_parts')->where('batch_id', $batch)->where('part_key', $key)->orderBy('ordinal')->cursor() as $part) {
+        foreach (QuestAuditPart::query()->where('batch_id', $batch)->where('part_key', $key)->orderBy('ordinal')->cursor() as $part) {
             if ($complete || $part->ordinal !== $index++ || ! hash_equals($part->hash, hash('sha256', $part->payload))) {
                 throw ValidationException::withMessages(['checkpoint' => 'Uszkodzony checkpoint.']);
             }
@@ -281,13 +284,13 @@ class SnapshotRepository
 
     public function read(string $batch, string $key): mixed
     {
-        $meta = DB::table('quest_audit_parts')->where('batch_id', $batch)->where('part_key', $key)->where('ordinal', 0)->value('meta');
-        if ((json_decode($meta ?? '{}', true)['format'] ?? null) === 2) {
+        $meta = QuestAuditPart::query()->where('batch_id', $batch)->where('part_key', $key)->where('ordinal', 0)->first(['meta'])?->meta ?? [];
+        if (($meta['format'] ?? null) === 2) {
             return $this->readPaged($batch, $key);
         }
         $encoded = '';
         $index = 0;
-        foreach (DB::table('quest_audit_parts')->where('batch_id', $batch)->where('part_key', $key)->orderBy('ordinal')->cursor() as $part) {
+        foreach (QuestAuditPart::query()->where('batch_id', $batch)->where('part_key', $key)->orderBy('ordinal')->cursor() as $part) {
             if ($part->ordinal !== $index++ || ! hash_equals($part->hash, hash('sha256', $part->payload))) {
                 throw ValidationException::withMessages(['checkpoint' => 'Uszkodzony checkpoint.']);
             }

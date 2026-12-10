@@ -2,6 +2,7 @@
 
 namespace App\Services\QuestSafety;
 
+use App\Models\QuestSafety\QuestSafetyState;
 use Illuminate\Database\Connection;
 
 class WorldAuditInvalidator
@@ -16,6 +17,6 @@ class WorldAuditInvalidator
         if ($connection->getSchemaBuilder()->hasColumn('quest_safety_state', 'change_sequence')) {
             $values['change_sequence'] = $connection->raw('change_sequence + 1');
         }
-        $connection->table('quest_safety_state')->where('id', 1)->update($values);
+        QuestSafetyState::row($connection)->toBase()->update($values);
     }
 }

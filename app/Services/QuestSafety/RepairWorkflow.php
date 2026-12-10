@@ -2,8 +2,13 @@
 
 namespace App\Services\QuestSafety;
 
+use App\Enums\QuestAuditBatchStatus;
 use App\Jobs\SimulateQuestRepairPlan;
+use App\Models\QuestAuditBatch;
 use App\Models\QuestRepairPlan;
+use App\Models\QuestSafety\QuestSafetyIssue;
+use App\Models\QuestSafety\QuestSafetyReport;
+use App\Models\QuestSafety\QuestSafetyState;
 use App\Models\User;
 use App\Services\Mcp\AiChangeSetService;
 use App\Services\Mcp\McpWorldService;
@@ -18,15 +23,15 @@ class RepairWorkflow
     {
         $world = $this->worlds->use($world);
         $connection = $this->safety->connection($world);
-        $issue = $connection->table('quest_safety_issues')->where('id', $issueId)->where('is_present', true)->first();
+        $issue = QuestSafetyIssue::on($connection->getName())->whereKey($issueId)->where('is_present', true)->first();
         abort_if($issue === null, 404);
         $snapshot = $this->loader->load($connection);
-        $state = $connection->table('quest_safety_state')->where('id', 1)->first();
-        $report = $connection->table('quest_safety_reports')->where('quest_id', $issue->quest_id)->first();
-        if ($report === null || $report->source_hash !== $snapshot->data['hash'] || $report->config_hash !== $this->safety->configHash() || (int) $report->analyzer_version !== QuestSafetyAnalyzer::VERSION) {
+        $state = QuestSafetyState::row($connection)->first();
+        $report = QuestSafetyReport::on($connection->getName())->find($issue->quest_id);
+        if ($report === null || $report->source_hash !== $snapshot->data['hash'] || $report->config_hash !== $this->safety->configHash() || $report->analyzer_version !== QuestSafetyAnalyzer::VERSION) {
             $this->fail('Raport tego questa nie dotyczy bieżącej wersji świata. Najpierw wykonaj ponowny audyt.');
         }
-        if ($state === null || $state->is_dirty || $state->source_hash !== $snapshot->data['hash'] || $state->config_hash !== $this->safety->configHash() || (int) $state->analyzer_version !== QuestSafetyAnalyzer::VERSION) {
+        if ($state === null || $state->is_dirty || $state->source_hash !== $snapshot->data['hash'] || $state->config_hash !== $this->safety->configHash() || $state->analyzer_version !== QuestSafetyAnalyzer::VERSION) {
             $this->fail('Raport świata jest nieaktualny. Najpierw wykonaj ponowny audyt.');
         }
         if ($groups === null) {
@@ -35,7 +40,7 @@ class RepairWorkflow
                 return $existing;
             }
         }
-        $groups = $this->planner->validate($groups ?? $this->planner->suggest($snapshot, json_decode($issue->payload, true, flags: JSON_THROW_ON_ERROR)));
+        $groups = $this->planner->validate($groups ?? $this->planner->suggest($snapshot, $issue->payload));
         foreach ($groups as $group) {
             if ($group['operations'] !== []) {
                 $this->validateOperations($snapshot, $group['operations']);
@@ -43,7 +48,7 @@ class RepairWorkflow
         }
 
         return DB::transaction(function () use ($user, $world, $issue, $snapshot, $groups): QuestRepairPlan {
-            $plan = QuestRepairPlan::query()->create(['user_id' => $user->id, 'world' => $world, 'quest_id' => $issue->quest_id, 'issue_id' => $issue->id, 'issue_fingerprint' => $issue->fingerprint, 'source_hash' => $snapshot->data['hash'], 'config_hash' => $this->safety->configHash(), 'analyzer_version' => QuestSafetyAnalyzer::VERSION, 'title' => 'Naprawa: '.json_decode($issue->payload, true, flags: JSON_THROW_ON_ERROR)['title'], 'groups' => $groups, 'status' => 'draft']);
+            $plan = QuestRepairPlan::query()->create(['user_id' => $user->id, 'world' => $world, 'quest_id' => $issue->quest_id, 'issue_id' => $issue->id, 'issue_fingerprint' => $issue->fingerprint, 'source_hash' => $snapshot->data['hash'], 'config_hash' => $this->safety->configHash(), 'analyzer_version' => QuestSafetyAnalyzer::VERSION, 'title' => 'Naprawa: '.$issue->payload['title'], 'groups' => $groups, 'status' => 'draft']);
             $this->event($plan, 'created', $user->id, ['groups' => $groups]);
 
             return $plan;
@@ -164,7 +169,7 @@ class RepairWorkflow
 
     public function failed(int $planId, int $revision): void
     {
-        if (DB::table('quest_audit_batches')->where('kind', 'repair')->where('context->plan_id', $planId)->where('context->plan_revision', $revision)->whereNotIn('status', ['stale', 'cancelled'])->exists()) {
+        if (QuestAuditBatch::query()->where('kind', 'repair')->where('context->plan_id', $planId)->where('context->plan_revision', $revision)->whereNotIn('status', [QuestAuditBatchStatus::STALE, QuestAuditBatchStatus::CANCELLED])->exists()) {
             return;
         }
         $updated = QuestRepairPlan::query()->whereKey($planId)->where('revision', $revision)->where('status', 'testing')->update(['status' => 'failed', 'simulation' => json_encode(['ready' => false, 'error' => 'Symulacja nie została ukończona. Dane mogły się zmienić; przygotuj nowy plan lub sprawdź logi.'], JSON_THROW_ON_ERROR)]);
@@ -239,7 +244,7 @@ class RepairWorkflow
 
     private function event(QuestRepairPlan $plan, string $event, ?int $user, array $payload): void
     {
-        DB::table('quest_repair_plan_events')->insert(['plan_id' => $plan->id, 'revision' => $plan->revision, 'user_id' => $user, 'event' => $event, 'payload' => json_encode($payload, JSON_THROW_ON_ERROR), 'created_at' => now()]);
+        $plan->recordEvent($event, $user, $payload);
     }
 
     private function fail(string $message): never

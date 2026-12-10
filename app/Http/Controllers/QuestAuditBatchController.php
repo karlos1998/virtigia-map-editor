@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\QuestAuditBatchStatus;
+use App\Models\QuestAuditBatch;
 use Illuminate\Http\Request;
 
 class QuestAuditBatchController extends Controller
@@ -18,8 +20,8 @@ class QuestAuditBatchController extends Controller
     public function resume(Request $request, string $batch, \App\Services\QuestSafety\AuditBatches $batches): \Illuminate\Http\RedirectResponse
     {
         $this->scope($request, $batch);
-        $run = \Illuminate\Support\Facades\DB::table('quest_audit_batches')->find($batch);
-        if ($run->snapshot_id && $run->status === 'waiting_snapshot') {
+        $run = QuestAuditBatch::query()->findOrFail($batch);
+        if ($run->snapshot_id && $run->status === QuestAuditBatchStatus::WAITING_SNAPSHOT) {
             $batches->resume($run->snapshot_id, true);
         }
         $batches->resume($batch, true);
@@ -30,6 +32,6 @@ class QuestAuditBatchController extends Controller
     private function scope(Request $request, string $batch): void
     {
         $world = $request->attributes->get('world_template')?->slug;
-        abort_unless(\Illuminate\Support\Facades\DB::table('quest_audit_batches')->where('id', $batch)->where('world', $world)->exists(), 404);
+        abort_unless(QuestAuditBatch::query()->whereKey($batch)->where('world', $world)->exists(), 404);
     }
 }

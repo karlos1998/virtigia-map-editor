@@ -3,12 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\ReviewQuestRepairPlanRequest;
+use App\Models\QuestAuditBatch;
 use App\Models\QuestRepairPlan;
+use App\Models\QuestSafety\QuestSafetyIssue;
+use App\Models\QuestSafety\QuestSafetyState;
 use App\Services\QuestSafety\QuestSafetyService;
 use App\Services\QuestSafety\RepairWorkflow;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -25,13 +27,13 @@ class QuestRepairPlanController extends Controller
     {
         $this->scope($request, $plan, $workflow);
         $connection = $safety->connection($plan->world);
-        $issue = $connection->table('quest_safety_issues')->where('id', $plan->issue_id)->first();
-        $state = $connection->table('quest_safety_state')->where('id', 1)->first();
-        $history = DB::table('quest_repair_plan_events')->where('plan_id', $plan->id)->orderByDesc('id')->get()->map(fn ($event) => [...(array) $event, 'payload' => json_decode($event->payload, true, flags: JSON_THROW_ON_ERROR)]);
+        $issue = QuestSafetyIssue::on($connection->getName())->find($plan->issue_id);
+        $state = QuestSafetyState::row($connection)->first();
+        $history = $plan->events()->orderByDesc('id')->get();
 
-        $batch = DB::table('quest_audit_batches')->where('world', $plan->world)->where('kind', 'repair')->where('context->plan_id', $plan->id)->latest('created_at')->value('id');
+        $batch = QuestAuditBatch::query()->where('world', $plan->world)->where('kind', 'repair')->where('context->plan_id', $plan->id)->latest('created_at')->value('id');
 
-        return Inertia::render('QuestSafety/Repair', ['batch' => $batch ? app(\App\Services\QuestSafety\AuditBatches::class)->progress($batch) : null, 'plan' => $plan, 'issue' => $issue === null ? null : json_decode($issue->payload, true, flags: JSON_THROW_ON_ERROR), 'fresh' => $state !== null && ! $state->is_dirty && $state->source_hash === $plan->source_hash && $plan->config_hash === $safety->configHash(), 'history' => $history, 'changeSet' => $plan->change_set_id ? \App\Models\AiChangeSet::query()->find($plan->change_set_id)?->only(['id', 'status', 'revision']) : null]);
+        return Inertia::render('QuestSafety/Repair', ['batch' => $batch ? app(\App\Services\QuestSafety\AuditBatches::class)->progress($batch) : null, 'plan' => $plan, 'issue' => $issue?->payload, 'fresh' => $state !== null && ! $state->is_dirty && $state->source_hash === $plan->source_hash && $plan->config_hash === $safety->configHash(), 'history' => $history, 'changeSet' => $plan->change_set_id ? \App\Models\AiChangeSet::query()->find($plan->change_set_id)?->only(['id', 'status', 'revision']) : null]);
     }
 
     public function simulate(ReviewQuestRepairPlanRequest $request, QuestRepairPlan $plan, RepairWorkflow $workflow): RedirectResponse
