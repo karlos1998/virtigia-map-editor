@@ -48,6 +48,7 @@ onMounted(()=>{timer=setInterval(refresh,5000);});onBeforeUnmount(()=>{if(timer)
                     <span v-if="task.cursor?.processed_states!==undefined"> · zbadanych stanów: {{task.cursor.processed_states}} / dotąd znalezionych: {{task.cursor.queued_states}}</span>
                     <p v-if="task.error" class="text-red-600">{{task.error}}</p>
                 </li></ul>
+                <p v-if="(run.tasks_hidden??0)+(run.snapshot?.tasks_hidden??0)>0" class="text-sm">Pokazano pierwsze zadania (najpierw błędy i trwające). Pozostałe ukończone/oczekujące: {{(run.tasks_hidden??0)+(run.snapshot?.tasks_hidden??0)}}.</p>
             </details>
         </article>
         <p v-if="Object.keys(form.errors).length" role="alert">{{Object.values(form.errors).join(' ')}}</p>

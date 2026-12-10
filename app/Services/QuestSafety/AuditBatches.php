@@ -20,6 +20,8 @@ use Throwable;
 
 class AuditBatches
 {
+    private const PROGRESS_TASK_LIMIT = 50;
+
     private float $jobStartedAt = 0.0;
 
     public function __construct(private readonly SnapshotRepository $snapshots, private readonly WorldTemplateConnectionResolver $resolver) {}
@@ -684,11 +686,16 @@ class AuditBatches
     public function progress(string $id): array
     {
         $run = QuestAuditBatch::query()->findOrFail($id);
-        $tasks = $run->tasks()->get(['id', 'task_key', 'kind', 'status', 'cursor', 'attempts', 'error', 'context']);
+        $counts = $run->tasks()->toBase()->selectRaw('status, COUNT(*) as aggregate')->groupBy('status')->pluck('aggregate', 'status')->map(fn ($count) => (int) $count);
+        $total = $counts->sum();
+        // Large audits have tens of thousands of tasks; ship only the interesting ones (failed and in-flight first) to keep the page and polling light.
+        $tasks = $run->tasks()->select(['id', 'task_key', 'kind', 'status', 'cursor', 'attempts', 'error'])
+            ->orderByRaw('CASE status WHEN ? THEN 0 WHEN ? THEN 1 WHEN ? THEN 2 WHEN ? THEN 3 ELSE 4 END', [TaskStatus::FAILED->value, TaskStatus::RUNNING->value, TaskStatus::QUEUED->value, TaskStatus::PENDING->value])
+            ->orderBy('id')->limit(self::PROGRESS_TASK_LIMIT)->get();
 
         return ['id' => $id, 'world' => $run->world, 'kind' => $run->kind, 'status' => $run->status->value, 'error' => $run->error, 'snapshot_id' => $run->snapshot_id,
-            'done' => $tasks->where('status', TaskStatus::COMPLETED)->count(), 'total' => $tasks->count(), 'failed' => $tasks->where('status', TaskStatus::FAILED)->count(),
-            'tasks' => $tasks->map(fn (QuestAuditTask $t) => [...$t->toArray(), 'cursor' => $t->cursor ?? []])->all()];
+            'done' => $counts->get(TaskStatus::COMPLETED->value, 0), 'total' => $total, 'failed' => $counts->get(TaskStatus::FAILED->value, 0),
+            'tasks' => $tasks->map(fn (QuestAuditTask $t) => [...$t->toArray(), 'cursor' => $t->cursor ?? []])->all(), 'tasks_hidden' => max(0, $total - $tasks->count())];
     }
 
     public function latest(string $world): array

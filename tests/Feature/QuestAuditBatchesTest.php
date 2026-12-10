@@ -159,6 +159,26 @@ class QuestAuditBatchesTest extends TestCase
         $this->assertEqualsCanonicalizing(array_column($slicedReport['issues'], 'fingerprint'), array_column($budgetedReport['issues'], 'fingerprint'));
     }
 
+    public function test_progress_counts_all_tasks_but_ships_only_a_bounded_list_with_failures_first(): void
+    {
+        $service = app(AuditBatches::class);
+        $run = $service->startAudit('retro', null, true);
+        $this->drain();
+        $before = $service->progress($run->id)['total'];
+        $now = now();
+        DB::table('quest_audit_tasks')->insert(array_map(fn (int $i) => ['batch_id' => $run->id, 'task_key' => "extra:$i", 'kind' => 'analyze_profile', 'status' => $i === 79 ? 'failed' : 'completed', 'context' => '{}', 'error' => $i === 79 ? 'boom' : null, 'created_at' => $now, 'updated_at' => $now], range(0, 79)));
+
+        $progress = $service->progress($run->id);
+
+        $this->assertSame($before + 80, $progress['total']);
+        $this->assertSame(1, $progress['failed']);
+        $this->assertSame($before + 79, $progress['done']);
+        $this->assertCount(50, $progress['tasks']);
+        $this->assertSame('extra:79', $progress['tasks'][0]['task_key']);
+        $this->assertArrayNotHasKey('context', $progress['tasks'][0]);
+        $this->assertSame($before + 30, $progress['tasks_hidden']);
+    }
+
     public function test_finished_and_stale_batches_release_their_working_parts(): void
     {
         $service = app(AuditBatches::class);
