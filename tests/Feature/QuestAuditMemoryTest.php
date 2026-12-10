@@ -106,6 +106,7 @@ class QuestAuditMemoryTest extends TestCase
         $this->assertSame($whole['status'], $split['status']);
         $this->assertSame($normalize($whole['issues']), $normalize($split['issues']));
         $this->assertSame($whole['metrics']['states'], $split['metrics']['states']);
-        $this->assertSame(6, $split['metrics']['profiles']);
+        // Professions only split the search when a dialog branches on them.
+        $this->assertSame($scenario === 'warrior_only' ? 6 : 1, $split['metrics']['profiles']);
     }
 }

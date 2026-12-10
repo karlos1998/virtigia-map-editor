@@ -7,7 +7,7 @@ use App\Services\GridPathfinder;
 
 class QuestSafetyAnalyzer
 {
-    public const VERSION = 5;
+    public const VERSION = 6;
 
     public function __construct(private readonly GridPathfinder $paths) {}
 
@@ -48,8 +48,8 @@ class QuestSafetyAnalyzer
                     }
                 }
                 if ($key === 'level' || $key === 'levelBelow') {
+                    // Both rules flip exactly at value (>= value / < value), so value alone opens a new level band.
                     $levels[] = max(1, (int) ($entry['value'] ?? 1));
-                    $levels[] = max(1, (int) ($entry['value'] ?? 1) - 1);
                 }
                 $read($entry, $includeRewards);
             }
@@ -68,11 +68,12 @@ class QuestSafetyAnalyzer
             }
         }
         foreach ($world->data['doors'] as $door) {
-            foreach (['min_lvl', 'max_lvl'] as $field) {
-                if (($door[$field] ?? 0) > 0) {
-                    $levels[] = max(1, (int) $door[$field]);
-                    $levels[] = max(1, (int) $door[$field] + ($field === 'max_lvl' ? 1 : -1));
-                }
+            // A door opens at min_lvl and closes above max_lvl, matching WorldNavigator.
+            if (($door['min_lvl'] ?? 0) > 0) {
+                $levels[] = (int) $door['min_lvl'];
+            }
+            if (($door['max_lvl'] ?? 0) > 0) {
+                $levels[] = (int) $door['max_lvl'] + 1;
             }
             if (isset($door['required_base_item_id'])) {
                 $caps[$door['required_base_item_id']] = max(1, $caps[$door['required_base_item_id']] ?? 0);
@@ -232,9 +233,19 @@ class QuestSafetyAnalyzer
         $base = ['quest' => $questId, 'step' => null, 'items' => [], 'counters' => [], 'bindings' => [], 'stored' => [], 'facility' => null, 'position' => [], 'node' => null, 'visible' => [], 'npc' => null, 'level' => 1, 'profession' => 'w'];
         $levels = array_values(array_unique($settings['levels'] ?? $levels));
         sort($levels);
-        $profiles = $settings['professions'] ?? array_column(Profession::cases(), 'value');
+        $allProfessions = array_column(Profession::cases(), 'value');
+        // Profession is read only by profession nodes, and only dialogs in $allowed are ever talked to.
+        $professionMatters = array_filter($world->data['nodes'], fn ($node) => $node['type'] === 'profession' && isset($allowed[$node['dialog_id']])) !== [];
+        $equivalentProfessions = $professionMatters ? null : $allProfessions;
+        $profiles = $settings['professions'] ?? ($professionMatters ? $allProfessions : [$allProfessions[0]]);
+        $maxProfiles = (int) ($settings['max_profiles'] ?? 0);
+        $sampled = ! isset($settings['levels']) && $maxProfiles > 0 && count($profiles) * count($levels) > $maxProfiles;
+        if ($sampled) {
+            $levels = $this->sampleLevels($levels, $this->levelThresholds($world, $related), max(2, intdiv($maxProfiles, count($profiles))));
+            $unknown['profile_sample'] = true;
+        }
         if ($settings['profiles_only'] ?? false) {
-            return ['professions' => $profiles, 'levels' => $levels];
+            return ['professions' => $profiles, 'levels' => $levels, 'sampled' => $sampled];
         }
         if ($checkpoint === []) {
             if ($seeds !== []) {
@@ -644,12 +655,88 @@ class QuestSafetyAnalyzer
         if ($goals === []) {
             $issues['no_completion'] = ['fingerprint' => hash('sha256', $questId.':no_completion'), 'code' => 'no_completion', 'severity' => 'error', 'certainty' => $uncertainty === [] && ! $incomplete ? 'confirmed_in_model' : 'suspected', 'quest_id' => $questId, 'step_id' => null, 'dialog_id' => null, 'node_id' => null, 'title' => 'Nie znaleziono drogi do zakończenia', 'message' => 'Żaden z badanych stanów początkowych nie prowadzi do ostatniego etapu. Sprawdź brakujące źródła przedmiotów, warunki i dojścia.', 'trace' => [], 'routes' => [], 'assumptions' => $uncertainty, 'professions' => $profiles];
         }
+        if ($equivalentProfessions !== null) {
+            // One representative profession was explored, so its findings hold for every profession.
+            foreach ($issues as &$issue) {
+                $issue['professions'] = $equivalentProfessions;
+            }
+            unset($issue);
+            $profiles = $equivalentProfessions;
+        }
 
         return ['version' => self::VERSION, 'status' => $incomplete ? 'incomplete' : ($uncertainty === [] ? 'analyzed' : 'conditional'), 'complete' => ! $incomplete && $uncertainty === [],
             'quest_id' => $questId, 'issues' => array_values($issues), 'uncertainty' => array_values(array_unique($uncertainty)),
             'metrics' => ['states' => count($states), 'transitions' => $generated, 'finishing_states' => count($goals), 'recoverable_states' => count($canFinish), 'hazards' => count($hazards)],
             'model' => ['movement' => 'four_neighbours', 'npc_interaction' => 'Chebyshev <= 1, matching NpcService', 'mobs' => 'optimistically defeatable; not permanent walls', 'profiles' => $profiles, 'levels' => $levels, 'item_caps' => $caps, 'goal_steps' => $goalSteps],
             'limits' => ['max_states' => $maxStates, 'max_seconds' => $settings['max_seconds'] ?? 25]];
+    }
+
+    /**
+     * Level bands that the quest's own dialogs open; doors and shared dialogs add many more bands.
+     *
+     * @param  list<int>  $dialogs
+     * @return list<int>
+     */
+    private function levelThresholds(WorldSnapshot $world, array $dialogs): array
+    {
+        $dialogs = array_fill_keys($dialogs, true);
+        $thresholds = [];
+        $collect = function (mixed $value) use (&$collect, &$thresholds): void {
+            if (! is_array($value)) {
+                return;
+            }
+            foreach ($value as $key => $entry) {
+                if (($key === 'level' || $key === 'levelBelow') && is_array($entry)) {
+                    $thresholds[] = max(1, (int) ($entry['value'] ?? 1));
+                }
+                $collect($entry);
+            }
+        };
+        foreach ($world->data['nodes'] as $node) {
+            if (isset($dialogs[$node['dialog_id']])) {
+                $collect($node);
+            }
+        }
+        foreach ($world->data['edges'] as $edge) {
+            $source = $edge['source_node_id'] ?? ($world->options[$edge['source_option_id']]['node_id'] ?? null);
+            if (isset($dialogs[$world->data['nodes'][$source]['dialog_id'] ?? null])) {
+                $collect($edge['rules'] ?? []);
+            }
+        }
+
+        return array_values(array_unique($thresholds));
+    }
+
+    /**
+     * Keeps level 1 and every band the quest itself opens, then spreads the remaining slots evenly over other bands.
+     *
+     * @param  list<int>  $levels  sorted band representatives
+     * @param  list<int>  $preferred
+     * @return list<int>
+     */
+    private function sampleLevels(array $levels, array $preferred, int $keep): array
+    {
+        $even = function (array $values, int $count): array {
+            if ($count <= 0 || $values === []) {
+                return [];
+            }
+            if (count($values) <= $count) {
+                return $values;
+            }
+            $last = count($values) - 1;
+
+            return array_map(fn (int $i) => $values[$count === 1 ? 0 : (int) round($i * $last / ($count - 1))], range(0, $count - 1));
+        };
+        $chosen = array_values(array_intersect($levels, [1, ...$preferred]));
+        if (count($chosen) > $keep) {
+            $chosen = $even($chosen, $keep);
+        } else {
+            $chosen = [...$chosen, ...$even(array_values(array_diff($levels, $chosen)), $keep - count($chosen))];
+        }
+        $chosen = array_values(array_unique($chosen));
+        sort($chosen);
+
+        return $chosen;
     }
 
     private function trace(int $id, array $parents): array

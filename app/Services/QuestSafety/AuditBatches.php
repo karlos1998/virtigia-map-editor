@@ -405,7 +405,8 @@ class AuditBatches
                             [...$context, 'parent_task_id' => $task->id, 'profession' => $profession, 'level' => $level]);
                     }
                 }
-                $this->snapshots->write($run->id, 'checkpoint:'.$task->id, ['stage' => 'merge', 'after_profile' => 0, 'summary' => null]);
+                $this->snapshots->write($run->id, 'checkpoint:'.$task->id, ['stage' => 'merge', 'after_profile' => 0, 'summary' => null,
+                    'uncertainty' => ($profiles['sampled'] ?? false) ? ['profile_sample'] : []]);
             }, false, ['stage' => 'profiles'], TaskStatus::BLOCKED);
 
             return;
@@ -426,11 +427,13 @@ class AuditBatches
             } while ($this->hasJobBudget());
             if ($next !== null) {
                 $this->save($task, fn () => $this->snapshots->write($run->id, 'checkpoint:'.$task->id,
-                    ['stage' => 'merge', 'after_profile' => $afterProfile, 'summary' => $summary]), false, ['stage' => 'merge', 'profiles' => $summary['profiles_done']]);
+                    ['stage' => 'merge', 'after_profile' => $afterProfile, 'summary' => $summary, 'uncertainty' => $checkpoint['uncertainty'] ?? []]), false, ['stage' => 'merge', 'profiles' => $summary['profiles_done']]);
 
                 return;
             }
-            $checkpoint = ['stage' => 'spatial', 'search_report' => app(ProfileReports::class)->finish($summary), 'spatial' => []];
+            $report = app(ProfileReports::class)->finish($summary);
+            $report['uncertainty'] = array_values(array_unique([...$report['uncertainty'], ...($checkpoint['uncertainty'] ?? [])]));
+            $checkpoint = ['stage' => 'spatial', 'search_report' => $report, 'spatial' => []];
             if (! $this->hasJobBudget()) {
                 $this->save($task, fn () => $this->snapshots->write($run->id, 'checkpoint:'.$task->id, $checkpoint), false, ['stage' => 'spatial']);
 

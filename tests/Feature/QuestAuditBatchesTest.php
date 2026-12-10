@@ -253,7 +253,7 @@ class QuestAuditBatchesTest extends TestCase
         }
         $parent = DB::table('quest_audit_tasks')->where('batch_id', $run->id)->where('kind', 'analyze')->first();
         $this->assertSame('blocked', $parent->status);
-        $this->assertSame(6, DB::table('quest_audit_tasks')->where('kind', 'analyze_profile')->count());
+        $this->assertSame(1, DB::table('quest_audit_tasks')->where('kind', 'analyze_profile')->count());
         $this->assertDatabaseCount('quest_safety_reports', 0);
         $loader = \Mockery::mock(WorldLoader::class);
         $loader->shouldNotReceive('compact');
@@ -263,7 +263,7 @@ class QuestAuditBatchesTest extends TestCase
         $this->drain();
         $this->assertSame('completed', app(AuditBatches::class)->progress($run->id)['status']);
         $this->assertDatabaseCount('quest_safety_reports', 1);
-        $this->assertSame(6, DB::table('quest_audit_tasks')->where('kind', 'analyze_profile')->where('status', 'completed')->count());
+        $this->assertSame(1, DB::table('quest_audit_tasks')->where('kind', 'analyze_profile')->where('status', 'completed')->count());
     }
 
     public function test_quest_without_steps_publishes_its_problem_instead_of_waiting_for_nonexistent_profiles(): void

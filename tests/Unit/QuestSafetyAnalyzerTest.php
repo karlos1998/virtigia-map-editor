@@ -278,6 +278,76 @@ class QuestSafetyAnalyzerTest extends TestCase
         $this->assertContains('profile_no_completion', array_column($report['issues'], 'code'), json_encode($report));
     }
 
+    /** @return array{professions: list<string>, levels: list<int>, sampled: bool} */
+    private function profiles(array $data, array $settings = []): array
+    {
+        $world = (new \App\Services\QuestSafety\QuestDependencies(new \App\Services\QuestSafety\MapCorridors))->scope(new WorldSnapshot([...$data, 'hash' => 'fixture']), 1)['world'];
+
+        return (new QuestSafetyAnalyzer(new GridPathfinder))->analyze($world, 1, ['profiles_only' => true, ...$settings]);
+    }
+
+    public function test_professions_collapse_to_one_profile_when_no_dialog_branches_on_profession(): void
+    {
+        $this->assertSame(['w'], $this->profiles($this->fixture())['professions']);
+
+        $data = $this->fixture();
+        $data['nodes'][25] = ['id' => 25, 'dialog_id' => 3, 'type' => 'profession', 'content' => null, 'action_data' => [], 'additional_actions' => [], 'options' => []];
+        $this->assertCount(6, $this->profiles($data)['professions']);
+
+        $report = $this->analyze($this->fixture(), ['professions' => null]);
+        $this->assertSame(['w', 'p', 'm', 'b', 't', 'h'], $report['model']['profiles']);
+        $this->assertNotEmpty($report['issues']);
+        foreach ($report['issues'] as $issue) {
+            $this->assertSame(['w', 'p', 'm', 'b', 't', 'h'], $issue['professions']);
+        }
+    }
+
+    public function test_one_level_per_band_between_rule_and_door_thresholds(): void
+    {
+        $data = $this->fixture();
+        $data['nodes'][2]['options'][0]['rules']['level'] = ['value' => 20];
+        $data['nodes'][21]['options'][0]['rules']['levelBelow'] = ['value' => 50];
+        $data['doors'] = [['id' => 1, 'map_id' => 1, 'x' => 0, 'y' => 1, 'go_map_id' => 1, 'go_x' => 6, 'go_y' => 1, 'min_lvl' => 30, 'max_lvl' => 40]];
+
+        $this->assertSame([1, 20, 30, 41, 50], $this->profiles($data)['levels']);
+    }
+
+    public function test_profile_cap_samples_levels_evenly_and_marks_the_report_as_not_exhaustive(): void
+    {
+        $data = $this->fixture();
+        foreach (range(1, 9) as $i) {
+            $data['nodes'][2]['options'][] = ['id' => 100 + $i, 'label' => 'L'.$i, 'rules' => ['level' => ['value' => $i * 10]], 'additional_actions' => [], 'additional_action' => null];
+        }
+
+        $all = $this->profiles($data);
+        $this->assertFalse($all['sampled']);
+        $this->assertCount(10, $all['levels']);
+
+        $sampled = $this->profiles($data, ['max_profiles' => 4]);
+        $this->assertTrue($sampled['sampled']);
+        $this->assertSame([1, 30, 60, 90], $sampled['levels']);
+
+        $report = $this->analyze($data, ['professions' => null, 'max_profiles' => 4]);
+        $this->assertContains('profile_sample', $report['uncertainty']);
+        $this->assertFalse($report['complete']);
+        $this->assertSame([1, 30, 60, 90], $report['model']['levels']);
+    }
+
+    public function test_profile_cap_always_keeps_level_bands_opened_by_the_quest_dialogs(): void
+    {
+        $data = $this->fixture();
+        $data['nodes'][2]['options'][0]['rules']['level'] = ['value' => 77];
+        foreach (range(1, 12) as $i) {
+            $data['doors'][] = ['id' => $i, 'map_id' => 1, 'x' => 0, 'y' => 1, 'go_map_id' => 1, 'go_x' => 6, 'go_y' => 1, 'min_lvl' => $i * 5, 'max_lvl' => 0];
+        }
+
+        $sampled = $this->profiles($data, ['max_profiles' => 4]);
+        $this->assertTrue($sampled['sampled']);
+        $this->assertCount(4, $sampled['levels']);
+        $this->assertContains(1, $sampled['levels']);
+        $this->assertContains(77, $sampled['levels']);
+    }
+
     public function test_consumed_guard_token_and_death_behind_the_guard_are_reported_with_a_reproducible_trace(): void
     {
         $report = $this->analyze($this->fixture());

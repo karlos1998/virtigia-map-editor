@@ -15,5 +15,6 @@ return [
     'slice_seconds' => 2,
     'slice_states' => 100,
     'max_total_seconds' => 300,
+    'max_profiles' => 48,
     'default_respawns' => [],
 ];
