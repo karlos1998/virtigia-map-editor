@@ -165,6 +165,10 @@ class QuestSafetyAnalyzer
         $keys = [];
         $queue = [];
         $hazards = [];
+        // Many paths (e.g. dying anywhere on a map) lead to the same hazard edge; only the first one is ever reported,
+        // so repeats are dropped instead of growing the checkpoint by an order of magnitude.
+        $hazardSeen = [];
+        $hazardKey = fn (array $hazard): string => $hazard['from'].':'.$hazard['to'].':'.$hazard['event'].':'.($hazard['trace'][0]['item_id'] ?? '');
         $goals = [];
         $unknown = [];
         if ($goalSteps === []) {
@@ -198,7 +202,7 @@ class QuestSafetyAnalyzer
 
             return json_encode($s, JSON_THROW_ON_ERROR);
         };
-        $add = function (array $s, ?int $parent, array $trace, ?string $hazard = null) use (&$states, &$parents, &$reverse, &$keys, &$queue, &$hazards, &$goals, &$generated, $key, $lastStep, $goalSteps, $maxStates, &$unknown): ?int {
+        $add = function (array $s, ?int $parent, array $trace, ?string $hazard = null) use (&$states, &$parents, &$reverse, &$keys, &$queue, &$hazards, &$hazardSeen, $hazardKey, &$goals, &$generated, $key, $lastStep, $goalSteps, $maxStates, &$unknown): ?int {
             $signature = $key($s);
             if (isset($keys[$signature])) {
                 $id = $keys[$signature];
@@ -224,7 +228,12 @@ class QuestSafetyAnalyzer
                 $hazard = 'progress_branch';
             }
             if ($hazard !== null && $parent !== null) {
-                $hazards[] = ['from' => $parent, 'to' => $id, 'event' => $hazard, 'trace' => $trace];
+                $entry = ['from' => $parent, 'to' => $id, 'event' => $hazard, 'trace' => $trace];
+                $seen = $hazardKey($entry);
+                if (! isset($hazardSeen[$seen])) {
+                    $hazardSeen[$seen] = true;
+                    $hazards[] = $entry;
+                }
             }
             $generated++;
 
@@ -294,6 +303,9 @@ class QuestSafetyAnalyzer
         } else {
             foreach (['states', 'parents', 'reverse', 'keys', 'queue', 'hazards', 'goals', 'unknown', 'issues', 'generated'] as $name) {
                 ${$name} = $checkpoint[$name];
+            }
+            foreach ($hazards as $hazard) {
+                $hazardSeen[$hazardKey($hazard)] = true;
             }
             $machine->unknown = $checkpoint['machine_unknown'];
             $navigator->unknown = $checkpoint['navigator_unknown'];

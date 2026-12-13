@@ -49,7 +49,9 @@ class AuditBatches
     /** Resumable stages keep working in memory until this budget is spent, so a checkpoint is written once per job rather than once per slice. */
     private function hasJobBudget(): bool
     {
-        return microtime(true) - $this->jobStartedAt < (float) config('quest_audit.job_budget_seconds', 20);
+        // Memory is part of the budget: checkpointing early is cheap, a fatal out-of-memory error loses the whole job.
+        return microtime(true) - $this->jobStartedAt < (float) config('quest_audit.job_budget_seconds', 20)
+            && memory_get_usage(true) < (int) config('quest_audit.job_memory_bytes', 268435456);
     }
 
     public function connection(string $world): Connection
@@ -110,7 +112,15 @@ class AuditBatches
     public function dispatch(?string $run = null): void
     {
         // A bounded dispatcher is also an outbox recovery path if the worker dies after SQL commit.
-        $ids = QuestAuditTask::query()->where('status', TaskStatus::PENDING)->when($run, fn ($q) => $q->where('batch_id', $run))->orderBy('id')->limit(100)->pluck('id');
+        // Only a small window is queued at once: a long Redis backlog outlives the requeue timeout in recover() and
+        // turns into duplicate deliveries. A failed batch waits for a manual resume instead of burning workers.
+        $window = (int) config('quest_audit.max_in_flight', 8) - QuestAuditTask::query()->whereIn('status', [TaskStatus::QUEUED, TaskStatus::RUNNING])->count();
+        if ($window <= 0) {
+            return;
+        }
+        $ids = QuestAuditTask::query()->where('status', TaskStatus::PENDING)->when($run, fn ($q) => $q->where('batch_id', $run))
+            ->whereIn('batch_id', QuestAuditBatch::query()->select('id')->whereNotIn('status', [...BatchStatus::terminal(), BatchStatus::FAILED]))
+            ->orderBy('id')->limit(min($window, 100))->pluck('id');
         foreach ($ids as $id) {
             $token = (string) Str::uuid();
             $claimed = QuestAuditTask::query()->whereKey($id)->where('status', TaskStatus::PENDING)->update(['status' => TaskStatus::QUEUED, 'token' => $token, 'dispatched_at' => now()]);
@@ -131,6 +141,12 @@ class AuditBatches
             }
             $task = QuestAuditTask::query()->whereKey($id)->lockForUpdate()->first();
             if ($task === null || $task->token !== $token || $task->status !== TaskStatus::QUEUED) {
+                return null;
+            }
+            if ($run->status === BatchStatus::FAILED) {
+                // Deliveries already in Redis when the batch failed go back to pending, so a manual resume still runs them.
+                $task->update(['status' => TaskStatus::PENDING, 'token' => null]);
+
                 return null;
             }
             $task->update(['status' => TaskStatus::RUNNING, 'attempts' => $task->attempts + 1, 'lease_until' => now()->addSeconds(75)]);

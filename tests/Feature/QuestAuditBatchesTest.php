@@ -385,6 +385,55 @@ class QuestAuditBatchesTest extends TestCase
         $this->assertGreaterThan(75, config('queue.connections.quest-audits.retry_after'));
     }
 
+    public function test_failed_batch_stops_running_its_remaining_tasks_until_resumed_manually(): void
+    {
+        $service = app(AuditBatches::class);
+        $audit = $service->startAudit('retro', null, true);
+        // The snapshot capture is the stage that fans out into parallel tasks.
+        $prepare = DB::table('quest_audit_tasks')->where('task_key', 'prepare')->first();
+        $service->process($prepare->id, $prepare->token);
+        $run = DB::table('quest_audit_batches')->where('kind', 'snapshot')->value('id');
+        $queued = fn () => DB::table('quest_audit_tasks')->where('batch_id', $run)->where('status', 'queued');
+        $this->assertGreaterThanOrEqual(2, $queued()->count());
+        $broken = $queued()->orderBy('id')->first();
+        $service->fail($broken->id, $broken->token, 'Allowed memory size exhausted', false);
+        $this->assertSame('failed', $service->progress($run)['status']);
+        $delivered = $queued()->get();
+        $this->assertNotEmpty($delivered);
+        foreach ($delivered as $task) {
+            $service->process($task->id, $task->token);
+        }
+        $service->recover();
+        $this->assertSame(0, DB::table('quest_audit_tasks')->where('batch_id', $run)->whereIn('status', ['queued', 'running'])->count(), 'A failed batch keeps no worker busy.');
+        $this->assertSame(0, DB::table('quest_audit_tasks')->whereIn('id', $delivered->pluck('id'))->where('status', 'completed')->count());
+        $service->resume($run, true);
+        $this->drain();
+        $this->assertSame('ready', $service->progress($run)['status']);
+        $this->assertSame('completed', $service->progress($audit->id)['status']);
+    }
+
+    public function test_dispatcher_keeps_only_a_small_window_queued_so_backlog_never_outlives_the_requeue_timeout(): void
+    {
+        config(['quest_audit.max_in_flight' => 2]);
+        $service = app(AuditBatches::class);
+        $run = $service->startAudit('retro', null, true);
+        $peak = 0;
+        for ($i = 0; $i < 1500; $i++) {
+            $peak = max($peak, DB::table('quest_audit_tasks')->whereIn('status', ['queued', 'running'])->count());
+            $next = DB::table('quest_audit_tasks')->where('status', 'queued')->orderBy('id')->first();
+            if ($next === null) {
+                $service->recover();
+                $next = DB::table('quest_audit_tasks')->where('status', 'queued')->orderBy('id')->first();
+                if ($next === null) {
+                    break;
+                }
+            }
+            $service->process($next->id, $next->token);
+        }
+        $this->assertSame('completed', $service->progress($run->id)['status']);
+        $this->assertSame(2, $peak);
+    }
+
     public function test_real_repair_draft_uses_separate_before_after_tasks_and_applies_through_guarded_mcp_path(): void
     {
         $service = app(AuditBatches::class);

@@ -74,6 +74,28 @@ class QuestSafetyAnalyzerTest extends TestCase
         $this->assertSame($steps($whole), $steps($part));
     }
 
+    public function test_hazard_edges_reached_by_many_paths_are_stored_once_so_checkpoints_stay_bounded(): void
+    {
+        $analyzer = new QuestSafetyAnalyzer(new GridPathfinder);
+        $settings = ['professions' => ['w'], 'max_seconds' => 300, 'checkpointed' => true, 'slice_states' => 1, 'slice_hazards' => 1];
+        foreach ([false, true] as $retry) {
+            $world = new WorldSnapshot($this->fixture($retry));
+            $whole = $analyzer->analyze($world, 1, ['professions' => ['w'], 'max_seconds' => 300]);
+            $checkpoint = [];
+            $hazards = [];
+            do {
+                $part = $analyzer->analyze($world, 1, $settings, [], $checkpoint);
+                $checkpoint = $part['checkpoint'] ?? [];
+                $hazards = $checkpoint['hazards'] ?? $hazards;
+            } while ($part['paused'] ?? false);
+            $keys = array_map(fn (array $h): string => $h['from'].':'.$h['to'].':'.$h['event'].':'.($h['trace'][0]['item_id'] ?? ''), $hazards);
+            $this->assertNotSame([], $keys);
+            $this->assertSame(array_values(array_unique($keys)), $keys, 'Each hazard edge is checkpointed once.');
+            $this->assertSame(count($keys), $part['metrics']['hazards']);
+            $this->assertSame(array_column($whole['issues'], 'fingerprint'), array_column($part['issues'], 'fingerprint'));
+        }
+    }
+
     public function test_spatial_probes_resume_from_cached_entries_instead_of_repeating_the_first_probe(): void
     {
         $data = $this->fixture();
