@@ -22,6 +22,20 @@ services:
       - nginx-proxy
       - virtigia-static-databases-network
 
+  nightwatch:
+    image: virtigia-map-editor:${TAG:-latest}
+    restart: unless-stopped
+    network_mode: service:app
+    env_file: .env
+    entrypoint: ["php", "artisan", "nightwatch:agent", "--no-interaction"]
+    command: []
+    healthcheck:
+      test: ["CMD", "php", "artisan", "nightwatch:status", "--no-interaction"]
+      interval: 30s
+      start_period: 15s
+      timeout: 10s
+      retries: 3
+
   worker:
     image: virtigia-map-editor:${TAG:-latest}
     restart: unless-stopped
@@ -39,9 +53,7 @@ services:
     command: php artisan horizon
     volumes:
       - app_storage:/var/www/html/storage
-    networks:
-      - internal
-      - virtigia-static-databases-network
+    network_mode: service:app
 
   scheduler:
     image: virtigia-map-editor:${TAG:-latest}
@@ -60,9 +72,7 @@ services:
       sh -lc 'while true; do php artisan schedule:run --no-interaction; sleep 60; done'
     volumes:
       - app_storage:/var/www/html/storage
-    networks:
-      - internal
-      - virtigia-static-databases-network
+    network_mode: service:app
 
   mysql:
     image: mysql:8.0

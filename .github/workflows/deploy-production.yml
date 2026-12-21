@@ -18,7 +18,8 @@ jobs:
           ENVLY_API_URL: "https://envly.xyz/api/env/margatron-map-editor"
           ENVLY_TOKEN: ${{ secrets.ENVLY_TOKEN }}
         run: |
-          curl -fsSL \
+          umask 077
+          curl -fsS \
             -H "Authorization: Bearer ${ENVLY_TOKEN}" \
             "${ENVLY_API_URL}" > .env
 
@@ -64,7 +65,7 @@ jobs:
             TARGET="virtigia-map-editor"
             mkdir -p /opt/apps/$TARGET
             cp -f /tmp/virtigia-map-editor-production/TAG /opt/apps/$TARGET/TAG
-            cp -f /tmp/virtigia-map-editor-production/.env /opt/apps/$TARGET/.env
+            install -m 600 /tmp/virtigia-map-editor-production/.env /opt/apps/$TARGET/.env
             cp -f /tmp/virtigia-map-editor-production/docker-compose.production.yml /opt/apps/$TARGET/docker-compose.production.yml
             cp -f /tmp/virtigia-map-editor-production/virtigia-map-editor-production.tar.gz /opt/apps/$TARGET/virtigia-map-editor-production.tar.gz
 
@@ -79,5 +80,8 @@ jobs:
             docker compose -f docker-compose.production.yml run --rm app php artisan migrate:remote --all --force --refresh-dialog-quest-availability --no-interaction
             docker compose -f docker-compose.production.yml run --rm app php artisan dialog-integrity:refresh --no-interaction
             docker compose -f docker-compose.production.yml run --rm app php artisan horizon:terminate || true
-            docker compose -f docker-compose.production.yml up -d --no-deps --force-recreate app worker scheduler phpmyadmin
+            docker compose -f docker-compose.production.yml up -d --no-deps --force-recreate --wait --wait-timeout 180 app worker scheduler nightwatch phpmyadmin
+            for service in app worker scheduler; do
+              docker compose -f docker-compose.production.yml exec -T "$service" php artisan nightwatch:status --no-interaction
+            done
             docker compose -f docker-compose.production.yml run --rm app php artisan quests:audit --no-interaction
