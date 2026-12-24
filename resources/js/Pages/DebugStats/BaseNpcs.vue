@@ -1,5 +1,6 @@
 <template>
     <div style="display: flex; flex-direction: column; gap: 50px;">
+        <Message v-if="failed" severity="warn">Silnik gry nie zwrócił statystyk. Spróbuj ponownie później.</Message>
         <div v-if="loading" class="loading" style="text-align: center; font-size: 24px; margin: 50px 0; padding: 20px; background-color: #f5f5f5; border-radius: 8px;">
             Ładowanie wykresów...
         </div>
@@ -21,6 +22,7 @@ import * as echarts from 'echarts'
 
 // Loading state
 const loading = ref(true)
+const failed = ref(false)
 // Store valid fields
 const validFields = ref([])
 
@@ -71,7 +73,15 @@ onMounted(async () => {
     // const ranks = ["NORMAL", "ELITE", "HERO"]
     const rank = 'NORMAL';
     const requests = professions.map(profession => axios.get(`/debug-stats/api/base-npcs?rank=${rank}&profession=${profession}`))
-    const responses = await Promise.all(requests)
+    const responses = await Promise.all(requests).catch(() => [])
+
+    if (responses.length !== professions.length || responses.some(response => !Array.isArray(response.data))) {
+        loading.value = false
+        failed.value = true
+
+        return
+    }
+
     const dataMap = {}
     professions.forEach((prof, i) => {
         dataMap[prof] = responses[i].data

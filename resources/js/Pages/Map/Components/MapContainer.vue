@@ -1310,6 +1310,8 @@ const handleRenewableItemClick = (item) => {
                 :map="map"
                 :scale="scale"
             />
+
+            <slot />
         </div>
     </div>
 </template>

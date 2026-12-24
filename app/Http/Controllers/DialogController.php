@@ -8,7 +8,9 @@ use App\Enums\DialogNodeOptionRule;
 use App\Enums\Profession;
 use App\Http\Requests\AssignHotelToDialogNodeRequest;
 use App\Http\Requests\AssignShopToDialogNodeRequest;
+use App\Http\Requests\LayoutDialogNodesRequest;
 use App\Http\Requests\MoveDialogNodeRequest;
+use App\Http\Requests\RetargetDialogEdgeRequest;
 use App\Http\Requests\StoreDialogEdgeRequest;
 use App\Http\Requests\StoreDialogNodeFromJsonRequest;
 use App\Http\Requests\StoreDialogNodeOptionRequest;
@@ -33,6 +35,7 @@ use App\Models\Npc;
 use App\Services\DialogActivityLogService;
 use App\Services\DialogLayoutService;
 use App\Services\DialogQuestAvailabilityService;
+use App\Services\DialogReferenceService;
 use App\Services\DialogService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -75,11 +78,11 @@ class DialogController extends Controller
         return to_route('dialogs.index')->with('success', 'Dialog został usunięty.');
     }
 
-    public function layoutNodes(Dialog $dialog): JsonResponse
+    public function layoutNodes(Dialog $dialog, LayoutDialogNodesRequest $request): JsonResponse
     {
         $dialog->load(['nodes.options', 'edges']);
 
-        $positions = $this->dialogLayoutService->calculate($dialog);
+        $positions = $this->dialogLayoutService->calculate($dialog, knownSizes: $request->sizes());
         $this->dialogLayoutService->save($dialog, $positions);
 
         return response()->json([
@@ -206,6 +209,20 @@ class DialogController extends Controller
         $this->dialogService->destroyEdge($dialog, $dialogEdge);
     }
 
+    public function retargetEdge(Dialog $dialog, DialogEdge $dialogEdge, RetargetDialogEdgeRequest $request): JsonResponse
+    {
+        $edge = $this->dialogService->retargetEdge($dialog, $dialogEdge, (int) $request->validated('targetNodeId'));
+
+        return response()->json([
+            'edge' => DialogEdgeResource::make($edge),
+        ]);
+    }
+
+    public function references(Dialog $dialog, DialogReferenceService $dialogReferenceService): JsonResponse
+    {
+        return response()->json($dialogReferenceService->forDialog($dialog));
+    }
+
     public function addOption(Dialog $dialog, DialogNode $dialogNode, StoreDialogNodeOptionRequest $request)
     {
         return response()->json([
@@ -271,7 +288,7 @@ class DialogController extends Controller
 
     public function search(Request $request)
     {
-        return response()->json($this->dialogService->search($request->get('query', '')));
+        return response()->json($this->dialogService->search((string) $request->input('query')));
     }
 
     public function updateStartNodeEdges(Dialog $dialog, DialogNode $dialogNode, UpdateStartNodeEdgesRequest $request)

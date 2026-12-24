@@ -2,17 +2,16 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\UpdateEditorAppearanceRequest;
 use App\Services\ActivityLogService;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
 use Spatie\Activitylog\Models\Activity;
+use Symfony\Component\HttpFoundation\Response;
 
 class ProfileController extends Controller
 {
-    public function __construct(private readonly ActivityLogService $activityLogService)
-    {
-    }
+    public function __construct(private readonly ActivityLogService $activityLogService) {}
 
     /**
      * Display the user's profile page.
@@ -64,5 +63,15 @@ class ProfileController extends Controller
             'activityStats' => $activityStats,
             'eventStats' => $eventStats,
         ]);
+    }
+
+    /**
+     * Zapisuje wygląd edytora i wymusza pełne przeładowanie, bo każdy wygląd ma własny plik wejściowy.
+     */
+    public function updateAppearance(UpdateEditorAppearanceRequest $request): Response
+    {
+        $request->user()->forceFill(['editor_appearance' => $request->appearance()])->save();
+
+        return Inertia::location(route('profile'));
     }
 }

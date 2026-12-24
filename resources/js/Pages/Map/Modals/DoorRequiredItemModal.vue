@@ -13,7 +13,6 @@ const dialogRef = inject<Ref<DynamicDialogInstance & {
         door: DoorResource
     }
 }> | null>('dialogRef');
-const emit = defineEmits(['close']);
 const toast = useToast();
 
 const selectedItem = ref<BaseItemResource | null>(null);
@@ -87,7 +86,7 @@ const clearItem = () => {
 
             <div class="flex justify-end gap-2 mt-4">
                 <Button label="Wyczyść" severity="secondary" outlined @click="clearItem" />
-                <Button label="Anuluj" severity="secondary" outlined @click="emit('close')" />
+                <Button label="Anuluj" severity="secondary" outlined @click="dialogRef?.close()" />
                 <Button label="Zapisz" @click="save" />
             </div>
         </div>

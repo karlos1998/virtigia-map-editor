@@ -13,9 +13,7 @@ use Inertia\Inertia;
 
 class ShopController extends Controller
 {
-    public function __construct(private readonly ShopService $shopService)
-    {
-    }
+    public function __construct(private readonly ShopService $shopService) {}
 
     /**
      * Display a listing of the resource.
@@ -23,7 +21,7 @@ class ShopController extends Controller
     public function index()
     {
         return Inertia::render('Shop/Index', [
-            'shops' => $this->shopService->getAll()
+            'shops' => $this->shopService->getAll(),
         ]);
     }
 
@@ -41,6 +39,7 @@ class ShopController extends Controller
     public function store(StoreShopRequest $request)
     {
         $shop = $this->shopService->store($request->validated());
+
         return to_route('shops.show', $shop->id);
     }
 
@@ -91,7 +90,7 @@ class ShopController extends Controller
 
     public function search(Request $request)
     {
-        return response()->json($this->shopService->search($request->get('query', '')));
+        return response()->json($this->shopService->search((string) $request->input('query')));
     }
 
     /**
@@ -100,7 +99,7 @@ class ShopController extends Controller
     public function toggleBindsItemsPermanently(Shop $shop): void
     {
         $shop->update([
-            'binds_items_permanently' => !$shop->binds_items_permanently,
+            'binds_items_permanently' => ! $shop->binds_items_permanently,
         ]);
     }
 }

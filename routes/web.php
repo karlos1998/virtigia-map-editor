@@ -61,6 +61,7 @@ Route::middleware(['auth'])->group(function () {
     Route::get('locked', [DashboardController::class, 'locked'])->name('locked');
 
     Route::get('profile', [ProfileController::class, 'show'])->name('profile');
+    Route::patch('profile/appearance', [ProfileController::class, 'updateAppearance'])->name('profile.appearance.update');
     Route::get('api-tokens', [ApiTokenController::class, 'index'])->name('api-tokens.index');
     Route::post('api-tokens', [ApiTokenController::class, 'store'])->name('api-tokens.store');
     Route::patch('api-tokens/{apiToken}', [ApiTokenController::class, 'update'])->name('api-tokens.update');
@@ -104,6 +105,8 @@ Route::middleware(['auth'])->group(function () {
                     Route::get('dialogs/search', [DialogController::class, 'search'])->name('dialogs.search');
                     Route::get('dialogs/{dialog}', [DialogController::class, 'show'])->name('dialogs.show');
                     Route::get('dialogs/{dialog}/debug', [DialogController::class, 'debug'])->name('dialogs.debug');
+                    Route::get('dialogs/{dialog}/references', [DialogController::class, 'references'])->name('dialogs.references');
+                    Route::patch('dialogs/{dialog}/edges/{dialogEdge}', [DialogController::class, 'retargetEdge'])->name('dialogs.edges.retarget');
                     Route::patch('dialogs/{dialog}', [DialogController::class, 'update'])->name('dialogs.update');
                     Route::delete('dialogs/{dialog}', [DialogController::class, 'destroy'])->name('dialogs.destroy');
                     Route::post('dialogs/{dialog}/copy', [DialogController::class, 'copyDialog'])->name('dialogs.copy');

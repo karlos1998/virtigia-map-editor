@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import AppLayout from "@/layout/AppLayout.vue";
+import EditorAppearanceSwitch from "@/Components/EditorAppearanceSwitch.vue";
 import { computed, ref } from 'vue';
 import { usePage } from '@inertiajs/vue3';
 import { route } from "ziggy-js";
@@ -210,6 +211,8 @@ const chartOptions = {
                         </Card>
                     </div>
                 </div>
+
+                <EditorAppearanceSwitch class="mb-6" />
 
                 <!-- Tabs for Profile Information and Activity -->
                 <TabView>

@@ -33,8 +33,8 @@ const confirmDelete = (event) => {
                 onSuccess: () => {
                     toast.add({ severity: 'info', summary: 'Usunięto', detail: 'Pomyślnie usunięto mapę', life: 7000 });
                 },
-                onError: () => {
-                    toast.add({ severity: 'error', summary: 'Błąd', detail: 'Usuwanie nie powiodło się', life: 3000 });
+                onError: (errors: Record<string, string>) => {
+                    toast.add({ severity: 'error', summary: 'Błąd', detail: errors.message ?? 'Usuwanie nie powiodło się', life: 6000 });
                 }
             });
         },

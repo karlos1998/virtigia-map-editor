@@ -128,6 +128,6 @@ class SpecialAttackController extends Controller
 
     public function search(Request $request)
     {
-        return response()->json($this->specialAttackService->search($request->get('query', '')));
+        return response()->json($this->specialAttackService->search((string) $request->input('query')));
     }
 }

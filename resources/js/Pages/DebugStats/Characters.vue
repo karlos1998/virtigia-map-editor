@@ -1,5 +1,6 @@
 <template>
     <div style="display: flex; flex-direction: column; gap: 50px;">
+        <Message v-if="failed" severity="warn">Silnik gry nie zwrócił statystyk. Spróbuj ponownie później.</Message>
         <div ref="chartAttackSpeed" style="width: 1200px; height: 600px;"></div>
         <div ref="chartFullHp" style="width: 1200px; height: 600px;"></div>
         <div ref="chartAttack" style="width: 1200px; height: 600px;"></div>
@@ -17,6 +18,7 @@ import { ref, onMounted } from 'vue'
 import axios from 'axios'
 import * as echarts from 'echarts'
 
+const failed = ref(false)
 const chartAttackSpeed = ref()
 const chartFullHp = ref()
 const chartAttack = ref()
@@ -30,7 +32,14 @@ const chartCriticChance = ref()
 onMounted(async () => {
     const professions = ['w', 'm', 'b', 'p', 'h', 't']
     const requests = professions.map(prof => axios.get(`/debug-stats/api/characters?profession=${prof}`))
-    const responses = await Promise.all(requests)
+    const responses = await Promise.all(requests).catch(() => [])
+
+    if (responses.length !== professions.length || responses.some(response => !Array.isArray(response.data))) {
+        failed.value = true
+
+        return
+    }
+
     const dataMap = {}
     professions.forEach((prof, i) => {
         dataMap[prof] = responses[i].data

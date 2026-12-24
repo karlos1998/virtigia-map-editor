@@ -4,10 +4,12 @@ import { router } from '@inertiajs/vue3';
 import { route } from 'ziggy-js';
 import { DoorResource } from '@/Resources/Door.resource';
 import { useDialog } from 'primevue/usedialog';
+import { useToast } from 'primevue/usetoast';
 import DoorLevelModal from "@/Pages/Map/Modals/DoorLevelModal.vue";
 import DoorRequiredItemModal from "@/Pages/Map/Modals/DoorRequiredItemModal.vue";
 
 const primeDialog = useDialog();
+const toast = useToast();
 
 const emit = defineEmits<{
     (e: 'moveDoor', door: DoorResource): void;
@@ -16,7 +18,9 @@ const emit = defineEmits<{
 const removeDoor = (door: DoorResource) => {
     router.delete(route('doors.destroy', {
         door
-    }));
+    }), {
+        onError: errors => toast.add({ severity: 'error', summary: 'Nie usunięto przejścia', detail: errors.message, life: 6000 }),
+    });
 };
 
 const openLevelModal = (door: DoorResource) => {

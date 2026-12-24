@@ -166,7 +166,7 @@ class MapController extends Controller
     {
         // Eager load all necessary relationships to reduce database queries
         $map->load([
-            'parentMap', 'respawnPoint', 'npcs.base', 'doors.requiredBaseItem', 'doors.targetMap',
+            'parentMap', 'respawnPoint', 'npcs.base', 'npcs.dialog', 'doors.requiredBaseItem', 'doors.targetMap',
             'renewableMapItems.baseItem',
         ]);
 
@@ -192,7 +192,7 @@ class MapController extends Controller
 
     public function search(Request $request)
     {
-        return MapResource::collection($this->mapService->search($request->get('search', '')));
+        return MapResource::collection($this->mapService->search((string) $request->input('search')));
     }
 
     /**

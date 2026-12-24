@@ -33,6 +33,19 @@ class DialogLayoutServiceTest extends TestCase
         self::assertLessThan($positions[7]['y'], $positions[6]['y']);
     }
 
+    public function test_it_uses_card_sizes_measured_in_the_editor(): void
+    {
+        $positions = (new DialogLayoutService)->calculate(
+            $this->dialogWithTeleportBranch(),
+            horizontalGap: 220,
+            verticalGap: 80,
+            knownSizes: [3 => ['width' => 300, 'height' => 1500]],
+        );
+
+        self::assertSame(1500, $positions[3]['height']);
+        self::assertGreaterThanOrEqual($positions[3]['y'] + 1500 + 80, $positions[4]['y']);
+    }
+
     private function dialogWithTeleportBranch(): Dialog
     {
         $start = $this->node(1, 'start');

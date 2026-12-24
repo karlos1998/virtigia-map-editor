@@ -1,0 +1,51 @@
+html.editor-modern {
+    .p-message-content { height: auto; }
+
+    .p-button {
+        border-radius: 4px;
+        box-shadow: inset 0 1px #ffffff18, 0 2px 3px #0003;
+
+        &:not(.p-button-text, .p-button-outlined, .p-button-link) {
+            border-color: #668c32; background: linear-gradient(#3b751f, #204a17); color: #fff0b7;
+            &:not(:disabled):hover { border-color: #7fa646; background: linear-gradient(#458724, #28591d); color: #fff8d8; }
+        }
+        &.p-button-secondary:not(.p-button-text, .p-button-outlined, .p-button-link),
+        &.p-button-contrast:not(.p-button-text, .p-button-outlined, .p-button-link),
+        &.p-button-info:not(.p-button-text, .p-button-outlined, .p-button-link),
+        &.p-button-help:not(.p-button-text, .p-button-outlined, .p-button-link) {
+            border-color: #6b4d3c; background: linear-gradient(#5f4535 40%, #483428 80%); color: #edddb5;
+            &:not(:disabled):hover { border-color: #8a674f; background: linear-gradient(#70523f 40%, #553e30 80%); color: #fff3d4; }
+        }
+        &.p-button-danger:not(.p-button-text, .p-button-outlined, .p-button-link) {
+            border-color: #a34a35; background: linear-gradient(#8a2f1e, #5c1d12); color: #ffe3d6;
+            &:not(:disabled):hover { border-color: #bf5c45; background: linear-gradient(#a13a26, #702518); color: #fff; }
+        }
+        &.p-button-warn:not(.p-button-text, .p-button-outlined, .p-button-link) {
+            border-color: #b3822e; background: linear-gradient(#94661b, #644312); color: #fff0c8;
+        }
+        &.p-button-text, &.p-button-outlined, &.p-button-link { box-shadow: none; }
+    }
+
+    .p-inputtext, .p-textarea, .p-select, .p-multiselect, .p-autocomplete-input, .p-treeselect { border-radius: 4px; }
+
+    .p-datatable {
+        overflow: hidden; border: 1px solid #000; border-radius: 5px; box-shadow: 0 0 0 1px #dfcaa21f;
+        .p-datatable-thead > tr > th { background: #3d2d21; color: #f3e2bb; }
+        .p-datatable-tbody > tr:nth-child(even):not(.p-datatable-row-selected) { background: #2d2017; }
+        .p-datatable-tbody > tr:hover:not(.p-datatable-row-selected) { background: #3a2a1e; }
+    }
+
+    .p-dialog {
+        border: 1px solid #000; border-radius: 5px; background: #261a12; box-shadow: 0 0 0 1px #9c948a, 0 0 0 2px #0c0d0d, 0 18px 60px #000c;
+        .p-dialog-header { padding: 13px 18px; border-bottom: 1px solid #000; border-radius: 5px 5px 0 0; background: linear-gradient(#3f3026, #2b1e15); box-shadow: inset 0 1px #ffffff1c; }
+        .p-dialog-title { color: #f1e2bd; font-size: 1.15rem; }
+        .p-dialog-content { padding-top: 18px; }
+    }
+
+    .p-drawer { background: #261a12; }
+    .p-toast { opacity: .97; }
+    .p-confirmpopup, .p-popover { border-color: #6d5b46; background: #1d140e; }
+    .p-card, .p-panel, .p-fieldset { border: 1px solid #000; border-radius: 5px; background: #2c1f16; box-shadow: 0 0 0 1px #dfcaa21f; }
+    .p-breadcrumb { background: transparent; }
+    .p-tab-active { color: var(--mx-bright); }
+}

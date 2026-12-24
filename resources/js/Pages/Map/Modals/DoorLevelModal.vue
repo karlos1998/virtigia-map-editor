@@ -15,7 +15,6 @@ const dialogRef = inject<Ref<DynamicDialogInstance & {
     }
 }> | null>('dialogRef');
 
-const emit = defineEmits(['close']);
 
 const minLevel = ref<number | null>(null);
 const maxLevel = ref<number | null>(null);
@@ -67,7 +66,7 @@ const save = () => {
             </div>
 
             <div class="flex justify-end gap-2 mt-4">
-                <Button label="Anuluj" severity="secondary" outlined @click="emit('close')" />
+                <Button label="Anuluj" severity="secondary" outlined @click="dialogRef?.close()" />
                 <Button label="Zapisz" @click="save" />
             </div>
         </div>

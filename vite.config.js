@@ -9,7 +9,7 @@ import vueDevTools from 'vite-plugin-vue-devtools';
 export default defineConfig({
     plugins: [
         laravel({
-            input: 'resources/js/app.ts',
+            input: ['resources/js/app.ts', 'resources/js/modern/app.ts'],
             refresh: true,
         }),
         vue(),

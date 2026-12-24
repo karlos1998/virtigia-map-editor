@@ -68,7 +68,9 @@ const removeHotel = (): void => {
         return
     }
 
-    router.delete(route("hotels.destroy", props.hotel.id))
+    router.delete(route("hotels.destroy", props.hotel.id), {
+        onError: errors => toast.add({ severity: "error", summary: "Nie usunięto hotelu", detail: errors.message, life: 6000 }),
+    })
 }
 
 const removeRoom = (room: HotelRoomResource): void => {

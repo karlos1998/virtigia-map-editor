@@ -16,6 +16,7 @@ class DialogLayoutService
     private const DEFAULT_VERTICAL_GAP = 80;
 
     /**
+     * @param  array<int, array{width: int, height: int}>  $knownSizes
      * @return array<int, array{x: int, y: int, width: int, height: int, depth: int}>
      */
     public function calculate(
@@ -24,6 +25,7 @@ class DialogLayoutService
         int $verticalGap = self::DEFAULT_VERTICAL_GAP,
         int $startX = 0,
         int $startY = 0,
+        array $knownSizes = [],
     ): array {
         $dialog->loadMissing(['nodes.options', 'edges']);
 
@@ -43,7 +45,7 @@ class DialogLayoutService
         $sizes = [];
         foreach ($nodes as $node) {
             $nodeId = (int) $node->id;
-            $sizes[$nodeId] = $this->estimateNodeSize($node, count($outgoing[$nodeId] ?? []));
+            $sizes[$nodeId] = $knownSizes[$nodeId] ?? $this->estimateNodeSize($node, count($outgoing[$nodeId] ?? []));
         }
 
         [$depths, $order] = $this->assignDepths($nodes, $outgoing, $incoming, $startNodeId ? (int) $startNodeId : null);

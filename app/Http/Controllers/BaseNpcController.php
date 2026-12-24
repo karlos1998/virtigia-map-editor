@@ -163,12 +163,12 @@ class BaseNpcController extends Controller
 
     public function search(Request $request)
     {
-        return response()->json($this->baseNpcService->search($request->get('query', '')));
+        return response()->json($this->baseNpcService->search((string) $request->input('query')));
     }
 
     public function searchHero(Request $request)
     {
-        return response()->json($this->baseNpcService->searchHero($request->get('query', '')));
+        return response()->json($this->baseNpcService->searchHero((string) $request->input('query')));
     }
 
     public function attachLoot(BaseNpc $baseNpc, AttachBaseNpcLootRequest $request): RedirectResponse

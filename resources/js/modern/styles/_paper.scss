@@ -1,0 +1,50 @@
+/* Jasny panel pergaminowy. Komponenty PrimeVue dostają w nim atramentowe kolory przez własne zmienne. */
+.mx-paper {
+    --p-text-color: #2c2016; --p-text-muted-color: #594634; --p-content-border-color: #8f713f80; --p-content-background: #f4e6bf80; --p-content-hover-background: #fff5db80;
+    @each $name in inputtext, textarea, select, multiselect, treeselect {
+        --p-#{$name}-background: #fff5db70; --p-#{$name}-color: #2c2016; --p-#{$name}-border-color: #6d532d; --p-#{$name}-hover-border-color: #4d3414;
+        --p-#{$name}-focus-border-color: #4d3414; --p-#{$name}-placeholder-color: #6d5638; --p-#{$name}-dropdown-color: #594634; --p-#{$name}-disabled-background: #cdb17a; --p-#{$name}-disabled-color: #594634;
+    }
+    --p-autocomplete-background: #fff5db70; --p-autocomplete-color: #2c2016; --p-autocomplete-border-color: #6d532d; --p-autocomplete-hover-border-color: #4d3414; --p-autocomplete-focus-border-color: #4d3414;
+    --p-autocomplete-placeholder-color: #6d5638; --p-autocomplete-dropdown-background: #c5a369; --p-autocomplete-dropdown-hover-background: #b99557; --p-autocomplete-dropdown-color: #3f2f18; --p-autocomplete-dropdown-hover-color: #2c2016;
+    --p-autocomplete-dropdown-border-color: #6d532d; --p-autocomplete-chip-focus-background: #b99557; --p-autocomplete-chip-focus-color: #2c2016;
+    --p-chip-background: #4a3420; --p-chip-color: #f4e6bf; --p-chip-remove-icon-color: #f4e6bf;
+    --p-inputnumber-button-background: #c5a369; --p-inputnumber-button-hover-background: #b99557; --p-inputnumber-button-color: #3f2f18; --p-inputnumber-button-border-color: #6d532d;
+    --p-checkbox-background: #fff5db; --p-checkbox-border-color: #6d532d; --p-checkbox-checked-background: #3f6a1d; --p-checkbox-checked-border-color: #3f6a1d; --p-checkbox-icon-checked-color: #fff5db;
+    --text-color: #2c2016; --text-color-secondary: #594634; --surface-border: #8f713f80; --surface-card: #f4e6bf80; --surface-hover: #fff5db80;
+
+    padding: 20px; overflow: auto; background: var(--mx-paper); color: var(--mx-ink); color-scheme: light;
+    box-shadow: inset 0 0 3px #ffffff59, inset 0 0 25px 8px #624a21b8; scrollbar-color: #796444 transparent;
+
+    :is(h2, h3) { color: inherit; }
+    h2 { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin: 0 0 14px; padding-bottom: 10px; border-bottom: 1px solid currentColor; color: inherit; font-size: 19px; }
+    h2 small { color: var(--mx-ink-soft); font-size: 13px; font-weight: 400; }
+    h3 { margin: 20px 0 4px; color: inherit; font-size: 15px; }
+    p { margin: 0; }
+    a { color: #3f5a18; text-decoration: underline; text-underline-offset: 2px; }
+    .hint { margin-bottom: 8px; color: var(--mx-ink-soft); font-size: 13px; }
+    :is(input, textarea, select):not([class*='p-']) {
+        padding: 6px 9px; border: 1px solid #6d532d; border-radius: 4px; background: #fff5db70; color: var(--mx-ink); box-shadow: inset 0 2px 4px #0002;
+    }
+    textarea:not([class*='p-']) { width: 100%; min-height: 62px; resize: vertical; }
+    ::placeholder { color: #6d5638; }
+    .box { margin-top: 8px; padding: 10px 11px; border: 1px solid #8f713f80; border-radius: 5px; background: #f4e6bf80; }
+    .box.on { border-color: #4d3414; box-shadow: 0 0 0 1px #4d3414; }
+    .warn { margin-top: 8px; padding: 9px 11px; border: 1px solid #8c2d1c88; border-radius: 4px; background: #8c2d1c1f; color: #64190c; }
+    .good { margin-top: 8px; padding: 9px 11px; border: 1px solid #3f6a1d77; border-radius: 4px; background: #3f6a1d22; color: #294711; }
+    .plus { display: block; width: 100%; margin-top: 7px; padding: 7px 10px; border: 1px dashed #6d532d; border-radius: 4px; background: #fff5db30; color: #3a5216; font-weight: 700; text-align: left; &:hover { background: #fff5db80; } }
+    .x { padding: 3px 6px; border: 0; border-radius: 3px; background: none; color: #7b2417; font-size: 17px; line-height: 1; &:hover { background: #7b241722; } }
+    .num { display: inline-grid; place-items: center; width: 21px; height: 21px; flex: none; border-radius: 50%; background: #4a3420; color: #f4e6bf; font-size: 12px; font-weight: 700; }
+    .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; dt { color: var(--mx-ink-soft); } dd { margin: 0; font-weight: 700; } }
+}
+
+.mx-chip {
+    display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 1px 6px; border: 1px solid #e3b34144; border-radius: 3px; background: #e3b3411f; color: #f0cf83; font-size: 12.5px; line-height: 1.45;
+    img { height: 16px; max-width: 18px; object-fit: contain; image-rendering: pixelated; }
+    &.take { border-color: #e2705a66; background: #e2705a22; color: #ffb5a3; }
+    &.give { border-color: #9ccc5a55; background: #9ccc5a1c; color: #c8e59d; }
+    .mx-paper & { border-color: #a5761288; background: #fff2c88c; color: #523800; }
+    .mx-paper &.take { border-color: #a63a2888; background: #f7d5c5aa; color: #711f10; }
+    .mx-paper &.give { border-color: #4d7a2388; background: #dcebb8aa; color: #2a480f; }
+}
+.mx-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12.5px; }

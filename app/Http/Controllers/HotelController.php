@@ -91,6 +91,6 @@ class HotelController extends Controller
 
     public function search(Request $request)
     {
-        return response()->json($this->hotelService->search($request->get('query', '')));
+        return response()->json($this->hotelService->search((string) $request->input('query')));
     }
 }

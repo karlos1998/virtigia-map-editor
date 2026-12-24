@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Enums\EditorAppearance;
 use App\Facades\AssetUrl;
 use App\Jobs\RecordQueueHeartbeatJob;
 use App\Services\WorldTemplateConnectionResolver;
@@ -23,6 +24,14 @@ class HandleInertiaRequests extends Middleware
      * @var string
      */
     protected $rootView = 'app';
+
+    /**
+     * Wybiera plik wejściowy dla wyglądu zapisanego na koncie. To jedyne miejsce, w którym backend rozróżnia wyglądy.
+     */
+    public function rootView(Request $request): string
+    {
+        return $this->appearance($request) === EditorAppearance::MODERN ? 'modern' : $this->rootView;
+    }
 
     /**
      * Determines the current asset version.
@@ -53,6 +62,7 @@ class HandleInertiaRequests extends Middleware
                 'roles' => $request->user()->roles,
                 'permissions' => $request->user()->permissions,
                 'is_administrator' => $request->user()->hasAdministratorRole(),
+                'appearance' => $this->appearance($request)->value,
                 'world' => session('world'),
                 'world_templates' => fn (): array => app(WorldTemplateConnectionResolver::class)->visibleOptions(),
             ] : null,
@@ -62,6 +72,15 @@ class HandleInertiaRequests extends Middleware
             ],
             'queueHealth' => fn (): array => $this->queueHealth(),
         ]);
+    }
+
+    private function appearance(Request $request): EditorAppearance
+    {
+        if ($request->user() === null) {
+            return EditorAppearance::CLASSIC;
+        }
+
+        return $request->user()->editor_appearance ?? EditorAppearance::MODERN;
     }
 
     /**

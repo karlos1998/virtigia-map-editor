@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\HandleInertiaRequests;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -31,6 +32,18 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
+        $exceptions->render(function (QueryException $exception, Request $request): ?Response {
+            if (! $request->isMethod('DELETE') || ($exception->errorInfo[0] ?? null) !== '23000') {
+                return null;
+            }
+
+            $message = 'Nie można tego usunąć, ponieważ jest jeszcze używane w innym miejscu.';
+
+            return $request->expectsJson()
+                ? response()->json(['message' => $message], Response::HTTP_CONFLICT)
+                : back()->withErrors(['message' => $message]);
+        });
+
         $exceptions->respond(function (Response $response, Throwable $exception, Request $request) {
             if ($request->expectsJson()) {
                 return $response;

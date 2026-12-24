@@ -2,7 +2,6 @@
 import AppLayout from "@/layout/AppLayout.vue";
 import { Link } from '@inertiajs/vue3';
 import { route } from "ziggy-js";
-import { ref, computed } from "vue";
 
 // PrimeVue Components
 import Tag from 'primevue/tag';
@@ -19,11 +18,6 @@ import InputIcon from 'primevue/inputicon';
 // Props
 defineProps({
     users: Array
-});
-
-// Refs
-const filters = ref({
-    global: { value: null, matchMode: 'contains' }
 });
 
 // Format date
@@ -100,7 +94,6 @@ const getRoleSeverity = (role) => {
                         <AdvanceTable
                             prop-name="users"
                             :global-filter-fields="['name', 'email']"
-                            :filters="filters"
                             filter-display="menu"
                             striped-rows
                             paginator

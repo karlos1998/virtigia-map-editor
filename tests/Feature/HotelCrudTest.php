@@ -216,6 +216,33 @@ class HotelCrudTest extends TestCase
         ], 'retro');
     }
 
+    public function test_deleting_a_door_used_by_a_hotel_explains_why_it_stays(): void
+    {
+        $user = $this->makeUser();
+        DB::connection('retro')->table('hotels')->insert(['id' => 1, 'name' => 'Zajazd']);
+        DB::connection('retro')->table('hotel_rooms')->insert(['hotel_id' => 1, 'base_item_id' => 1, 'door_id' => 1]);
+
+        $this->actingAs($user)
+            ->withSession(['world' => 'retro'])
+            ->from('/maps/1')
+            ->delete(route('doors.destroy', 1))
+            ->assertRedirect('/maps/1')
+            ->assertSessionHasErrors(['message' => 'Nie można tego usunąć, ponieważ jest jeszcze używane w innym miejscu.']);
+
+        $this->assertDatabaseHas('doors', ['id' => 1], 'retro');
+    }
+
+    public function test_search_accepts_an_empty_query(): void
+    {
+        DB::connection('retro')->table('hotels')->insert(['id' => 1, 'name' => 'Zajazd']);
+
+        $this->actingAs($this->makeUser())
+            ->withSession(['world' => 'retro'])
+            ->getJson(route('hotels.search', ['query' => '']))
+            ->assertOk()
+            ->assertJsonCount(1);
+    }
+
     private function makeUser(): User
     {
         return User::query()->create([

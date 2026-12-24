@@ -42,11 +42,11 @@ const confirmDelete = (counter: DialogCounterResource) => {
                         life: 3000
                     });
                 },
-                onError: () => {
+                onError: errors => {
                     toast.add({
                         severity: 'error',
                         summary: 'Błąd',
-                        detail: 'Nie udało się usunąć licznika',
+                        detail: errors.message ?? 'Nie udało się usunąć licznika',
                         life: 3000
                     });
                 }

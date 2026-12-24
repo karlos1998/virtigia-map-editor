@@ -121,7 +121,7 @@ class NpcController extends Controller
 
     public function searchHero(Request $request)
     {
-        return response()->json($this->npcService->searchHero($request->get('query', '')));
+        return response()->json($this->npcService->searchHero((string) $request->input('query')));
     }
 
     public function storeLocation(Npc $npc, StoreNpcLocationRequest $request): void

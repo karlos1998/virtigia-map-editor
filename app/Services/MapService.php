@@ -344,9 +344,11 @@ final class MapService extends BaseService
             ]);
         }
 
-        $map->doorsLeadingToMap()->delete();
-        $map->doors()->delete();
-        $map->delete();
+        $map->getConnection()->transaction(function () use ($map): void {
+            $map->doorsLeadingToMap()->delete();
+            $map->doors()->delete();
+            $map->delete();
+        });
     }
 
     /**

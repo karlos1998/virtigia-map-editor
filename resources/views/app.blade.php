@@ -1,4 +1,4 @@
-<html>
+<html @class(['editor-modern app-dark' => isset($editorEntry)])>
 <head>
     <title>Margatron - Editor</title>
 
@@ -17,6 +17,7 @@
     <link rel="manifest" href="/site.webmanifest" />
     <meta name="theme-color" content="#24401b" />
 
+    @unless(isset($editorEntry))
     <!-- Apply theme settings from localStorage before Vue loads to prevent flicker -->
     <script>
         // Check if dark theme is enabled in localStorage
@@ -37,8 +38,9 @@
             // Ignore errors, fallback to the is_theme_dark check above
         }
     </script>
+    @endunless
 
-    @vite('resources/js/app.ts')
+    @vite($editorEntry ?? 'resources/js/app.ts')
     @routes
     @inertiaHead
 </head>

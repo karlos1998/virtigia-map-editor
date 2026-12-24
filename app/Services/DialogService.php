@@ -6,6 +6,7 @@ use App\Enums\MinigameOutcome;
 use App\Enums\Profession;
 use App\Http\Resources\DialogResource;
 use App\Models\Dialog;
+use App\Models\DialogEdge;
 use App\Models\DialogNode;
 use App\Models\DialogNodeOption;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -423,6 +424,19 @@ class DialogService extends BaseService
         }
 
         $dialogEdge->delete();
+    }
+
+    /**
+     * Zmienia cel przejścia, zachowując jego reguły i pobierane koszty.
+     */
+    public function retargetEdge(Dialog $dialog, DialogEdge $dialogEdge, int $targetNodeId): DialogEdge
+    {
+        abort_unless($dialogEdge->sourceDialog()->is($dialog), 404);
+
+        $dialogEdge->targetNode()->associate($dialog->nodes()->findOrFail($targetNodeId));
+        $dialogEdge->save();
+
+        return $dialogEdge;
     }
 
     public function assignShop(Dialog $dialog, DialogNode $dialogNode, int $shopId)
