@@ -224,6 +224,11 @@ const administrationModel = computed(() => {
                     route: 'administration.database-dumps.index',
                 },
                 {
+                    label: 'Analiza questów',
+                    icon: 'pi pi-search',
+                    route: 'administration.quest-analysis.index',
+                },
+                {
                     label: 'Template\'y światów',
                     icon: 'pi pi-globe',
                     route: 'administration.world-templates.index',

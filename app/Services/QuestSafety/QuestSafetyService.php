@@ -29,7 +29,7 @@ class QuestSafetyService
 
     public function plan(string $world, ?int $questId = null, bool $force = false): int
     {
-        if (! $this->available($this->connection($world))) {
+        if (! QuestAuditSettings::enabled() || ! $this->available($this->connection($world))) {
             return 0;
         }
         $batches = app(AuditBatches::class);
@@ -151,6 +151,10 @@ class QuestSafetyService
 
     public function inspect(Connection $connection, ?int $questId = null, ?int $dialogId = null, ?string $world = null): array
     {
+        if (! QuestAuditSettings::enabled()) {
+            return ['available' => false, 'disabled' => true, 'reports' => [], 'issues' => [], 'state' => null];
+        }
+
         if (! $this->available($connection)) {
             return ['available' => false, 'reports' => [], 'issues' => [], 'state' => null];
         }
@@ -177,7 +181,7 @@ class QuestSafetyService
      */
     public function questBadge(Connection $connection, int $questId): array
     {
-        if (! $this->available($connection)) {
+        if (! QuestAuditSettings::enabled() || ! $this->available($connection)) {
             return ['available' => false, 'open_issues' => 0, 'status' => null, 'fresh' => false];
         }
         $report = QuestSafetyReport::on($connection->getName())->select(['quest_id', 'status', 'source_hash', 'config_hash', 'analyzer_version'])->find($questId);
@@ -201,7 +205,7 @@ class QuestSafetyService
 
     public function summary(Connection $connection, bool $quests = true): array
     {
-        if (! $this->available($connection)) {
+        if (! QuestAuditSettings::enabled() || ! $this->available($connection)) {
             return [];
         }
         $state = QuestSafetyState::row($connection)->first();
@@ -224,6 +228,10 @@ class QuestSafetyService
 
     public function failed(string $world, int $quest, string $hash, string $config): void
     {
+        if (! QuestAuditSettings::enabled()) {
+            return;
+        }
+
         $connection = $this->connection($world);
         $this->persist($connection, $quest, $hash, $config, [], ['version' => QuestSafetyAnalyzer::VERSION, 'status' => 'failed', 'complete' => false, 'issues' => [], 'uncertainty' => ['worker_failed: sprawdź logi aplikacji'], 'metrics' => []]);
     }

@@ -36,7 +36,7 @@ const integritySummary = computed(() => page.props.integritySummary as Record<nu
         </template>
 
         <AdvanceColumn field="id" header="ID" style="width: 5%" />
-        <AdvanceColumn field="safety" header="Audyt postępu">
+        <AdvanceColumn v-if="page.props.questAnalysisEnabled" field="safety" header="Audyt postępu">
             <template #body="{data}:Data"><Link :href="route('quest-safety.index',{quest_id:data.id})"><Tag v-if="safetySummary?.[data.id]" :severity="safetySummary[data.id].count?'danger':'secondary'" :value="`${safetySummary[data.id].count} zgłoszeń${safetySummary[data.id].complete?'':' · niepełny'}${safetySummary[data.id].fresh?'':' · nieaktualny'}`" /><span v-else>Nieprzeanalizowany</span></Link></template>
         </AdvanceColumn>
         <AdvanceColumn field="integrity" header="Analiza wymian">

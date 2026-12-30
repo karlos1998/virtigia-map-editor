@@ -5,6 +5,7 @@ use App\Jobs\CheckBaseNpcsBatchJob;
 use App\Jobs\CombineNpcsIntoGroupsJob;
 use App\Jobs\DispatchFindNearestRespForMaps;
 use App\Jobs\FillMissingTeleportMapNamesForWorldJob;
+use App\Jobs\PlanQuestSafetyAudit;
 use App\Jobs\RecordQueueHeartbeatJob;
 use App\Jobs\RefreshBaseItemDuplicateViewJob;
 use App\Jobs\RefreshBaseItemUsageViewBatchJob;
@@ -12,6 +13,7 @@ use App\Jobs\RefreshDialogQuestAvailabilityJob;
 use App\Jobs\RefreshQuestStepGuideViewBatchJob;
 use App\Jobs\RefreshQuestWalkthroughsJob;
 use App\Jobs\ResetAggressiveNpcsJob;
+use App\Services\QuestSafety\QuestAuditSettings;
 use App\Services\WorldTemplateConnectionResolver;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -34,12 +36,12 @@ Schedule::call(function (): void {
     if (\Illuminate\Support\Facades\Schema::hasTable('quest_audit_batches')) {
         app(\App\Services\QuestSafety\AuditBatches::class)->recover();
     }
-})->name('quest-audits:recover')->everyMinute()->withoutOverlapping();
+})->name('quest-audits:recover')->everyMinute()->when(QuestAuditSettings::enabled(...))->withoutOverlapping();
 Schedule::call(function (): void {
     if (\Illuminate\Support\Facades\Schema::hasTable('quest_audit_batches')) {
         app(\App\Services\QuestSafety\AuditBatches::class)->prune();
     }
-})->name('quest-audits:prune')->hourly()->withoutOverlapping();
+})->name('quest-audits:prune')->hourly()->when(QuestAuditSettings::enabled(...))->withoutOverlapping();
 
 Schedule::job(new RecordQueueHeartbeatJob)->everyTenMinutes();
 
@@ -58,5 +60,5 @@ foreach (app(WorldTemplateConnectionResolver::class)->visibleSlugs() as $world) 
     Schedule::job(new RefreshQuestWalkthroughsJob($world))->hourly();
     Schedule::job(new RefreshDialogQuestAvailabilityJob($world))->hourly();
     Schedule::job(new \App\Jobs\RefreshDialogIntegrityJob($world))->everyThirtyMinutes();
-    Schedule::job(new \App\Jobs\PlanQuestSafetyAudit($world))->everyThirtyMinutes();
+    Schedule::job(new PlanQuestSafetyAudit($world))->everyThirtyMinutes()->when(QuestAuditSettings::enabled(...));
 }

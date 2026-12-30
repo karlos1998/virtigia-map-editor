@@ -16,6 +16,7 @@ import DialogEdge from '@/Pages/Dialog/DialogEdge.vue';
 import DialogActivityLogsTable from '@/Pages/Dialog/Partials/DialogActivityLogsTable.vue';
 import DialogDebugPanel from '@/Pages/Dialog/Partials/DialogDebugPanel.vue';
 import DialogIntegrityPanel from '@/Components/DialogIntegrityPanel.vue';
+import QuestAnalysisDisabledNotice from '@/Components/QuestAnalysisDisabledNotice.vue';
 import QuestSafetyPanel from '@/Components/QuestSafetyPanel.vue';
 import type { QuestSafety } from '@/Resources/QuestSafety.resource';
 import type { DialogIntegrity } from '@/Resources/DialogIntegrity.resource';
@@ -46,6 +47,7 @@ type DialogNodeLayoutPositions = Record<string, {
 const props = defineProps<{
     dialog: DialogResource,
     integrity: DialogIntegrity,
+    questAnalysisEnabled: boolean,
     safety: QuestSafety,
     nodes: any[], //todo
     edges: any[],
@@ -1198,7 +1200,8 @@ const items = ref([
                     <DialogDebugPanel v-if="activeTab === 'debug'" :key="props.dialog.id" :dialog-id="props.dialog.id" />
                 </TabPanel>
                 <TabPanel value="integrity" class="dialog-scroll-panel">
-                    <QuestSafetyPanel :safety="props.safety" :dialog-id="props.dialog.id" @focus-node="focusIntegrityNode" />
+                    <QuestAnalysisDisabledNotice v-if="!questAnalysisEnabled" />
+                    <QuestSafetyPanel v-else :safety="props.safety" :dialog-id="props.dialog.id" @focus-node="focusIntegrityNode" />
                     <hr class="my-6" />
                     <DialogIntegrityPanel :integrity="props.integrity" :dialog-id="props.dialog.id" @focus-node="focusIntegrityNode" />
                 </TabPanel>

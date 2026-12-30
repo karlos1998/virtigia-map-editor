@@ -22,12 +22,12 @@ const resources = (values: IntegrityResource[]) => values.map(value => `${value.
         </div>
         <p class="text-sm text-surface-500 dark:text-surface-400">{{ integrity.scope }}</p>
         <Message v-if="!integrity.available" severity="warn" :closable="false">Brak tabeli raportów w tym świecie. Wymagana migracja remote.</Message>
-        <Message v-else-if="!integrity.reports.length" severity="info" :closable="false">Brak raportów. Zleć analizę świata. Brak wyniku nie oznacza poprawności questa.</Message>
+        <Message v-else-if="!integrity.reports.length" severity="info" :closable="false">Brak raportów z analizy wymian. Brak wyniku nie oznacza poprawności questa.</Message>
         <template v-else>
-            <p v-if="!issues.length">Nie wykryto ostrzeżeń w sprawdzonym zakresie.</p>
+            <p v-if="!issues.length">Nie wykryto ostrzeżeń dotyczących wymian.</p>
             <p v-if="integrity.reports.some(report => !report.complete)" role="status" class="text-orange-600 dark:text-orange-300">Część analizy jest niepełna — nie udało się zbadać całego grafu w obsługiwanym modelu.</p>
             <p class="text-sm">Raportów: {{ integrity.reports.length }} · Ostrzeżeń: {{ issues.length }}</p>
-            <p class="text-sm text-surface-500 dark:text-surface-400">Analiza świata jest ponawiana co 10 minut. Raporty mogą oczekiwać na aktualizację po edycji. Otwórz dialog, aby przeliczyć go od razu.</p>
+            <p class="text-sm text-surface-500 dark:text-surface-400">Analiza wymian jest ponawiana co 30 minut. Raporty mogą oczekiwać na aktualizację po edycji. Otwórz dialog, aby przeliczyć go od razu.</p>
             <article v-for="issue in issues" :key="`${issue.report.dialog_id}-${issue.fingerprint}`" class="rounded-lg border border-orange-300 bg-orange-50 p-4 dark:border-orange-700 dark:bg-surface-900 flex flex-col gap-3">
                 <div class="flex flex-wrap items-center gap-2">
                     <Tag severity="warn" value="Ryzyko — do sprawdzenia" />

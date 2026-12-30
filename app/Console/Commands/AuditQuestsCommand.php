@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Jobs\PlanQuestSafetyAudit;
+use App\Services\QuestSafety\QuestAuditSettings;
 use App\Services\WorldTemplateConnectionResolver;
 use Illuminate\Console\Command;
 
@@ -27,6 +28,12 @@ class AuditQuestsCommand extends Command
      */
     public function handle(WorldTemplateConnectionResolver $resolver): int
     {
+        if (! QuestAuditSettings::enabled()) {
+            $this->warn(QuestAuditSettings::DISABLED_MESSAGE);
+
+            return self::SUCCESS;
+        }
+
         foreach ($this->argument('world') ? [$this->argument('world')] : $resolver->visibleSlugs() as $world) {
             if ($resolver->connectionNameFor($world) === null) {
                 $this->error('Nieznany świat.');

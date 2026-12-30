@@ -42,7 +42,7 @@ class RepairApplyGuard
         }
         $plan->update(['status' => 'applied']);
         $plan->recordEvent('applied', $changeSet->user_id, ['change_set_id' => $changeSet->id]);
-        PlanQuestSafetyAudit::dispatch($plan->world);
+        PlanQuestSafetyAudit::dispatchIf(QuestAuditSettings::enabled(), $plan->world);
     }
 
     public function reverted(AiChangeSet $changeSet): void
@@ -56,6 +56,6 @@ class RepairApplyGuard
         }
         $plan->update(['status' => 'reverted']);
         $plan->recordEvent('reverted', $changeSet->user_id, ['change_set_id' => $changeSet->id]);
-        PlanQuestSafetyAudit::dispatch($plan->world);
+        PlanQuestSafetyAudit::dispatchIf(QuestAuditSettings::enabled(), $plan->world);
     }
 }

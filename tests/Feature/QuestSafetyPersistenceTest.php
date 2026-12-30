@@ -2,9 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\AnalyzeQuestSafety;
 use App\Jobs\PlanQuestSafetyAudit;
 use App\Models\User;
 use App\Models\WorldTemplate;
+use App\Services\QuestSafety\QuestAuditSettings;
 use App\Services\QuestSafety\QuestSafetyAnalyzer;
 use App\Services\QuestSafety\QuestSafetyService;
 use Illuminate\Database\Schema\Blueprint;
@@ -12,6 +14,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
@@ -22,6 +25,7 @@ class QuestSafetyPersistenceTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        Storage::fake('local');
         WorldTemplate::query()->where('slug', 'retro')->update(['connection_name' => config('database.default')]);
         Schema::create('quests', function (Blueprint $t): void {
             $t->id();
@@ -200,6 +204,58 @@ class QuestSafetyPersistenceTest extends TestCase
         $this->patch(route('quest-safety.issues.update', $id), ['status' => 'anything'])->assertSessionHasErrors('status');
         $this->patch(route('quest-safety.issues.update', $id), ['status' => 'confirmed', 'note' => 'Odtworzone'])->assertRedirect();
         $this->get(route('quest-safety.index', ['quest_id' => 1, 'status' => 'confirmed']))->assertInertia(fn (Assert $page) => $page->component('QuestSafety/Index')->has('issues.data', 1));
+    }
+
+    public function test_disabling_analysis_skips_world_queries_and_preserves_reports_until_reenabled(): void
+    {
+        Queue::fake();
+        $this->persist($this->report());
+        $service = app(QuestSafetyService::class);
+        $connection = DB::connection();
+        QuestAuditSettings::setEnabled(false);
+
+        $connection->enableQueryLog();
+        (new PlanQuestSafetyAudit('retro', null, true))->handle($service);
+        (new AnalyzeQuestSafety('retro', 1, str_repeat('a', 64), str_repeat('c', 64)))->handle($service);
+        $this->assertSame([], $service->summary($connection));
+        $this->assertSame([], $service->summary($connection, false));
+        $this->assertFalse($service->questBadge($connection, 1)['available']);
+        $this->assertTrue($service->inspect($connection, questId: 1)['disabled']);
+        $this->assertSame([], $service->inspect($connection, dialogId: 12)['reports']);
+        $connection->disableQueryLog();
+        $this->assertSame([], $connection->getQueryLog());
+        Queue::assertNothingPushed();
+
+        DB::table('maps')->where('id', 1)->update(['col' => '0100']);
+        QuestAuditSettings::setEnabled(true);
+        $badge = $service->questBadge($connection, 1);
+        $this->assertSame(1, $badge['open_issues']);
+        $this->assertFalse($badge['fresh']);
+    }
+
+    public function test_disabled_analysis_hides_existing_results_and_rejects_scans_resume_and_polling(): void
+    {
+        Queue::fake();
+        $this->withoutVite();
+        $this->persist($this->report());
+        $this->actingAs(User::factory()->create(['roles' => ['game_master']]))->withSession(['world' => 'retro']);
+        QuestAuditSettings::setEnabled(false);
+
+        $this->get(route('quest-safety.index'))->assertInertia(fn (Assert $page) => $page
+            ->component('QuestSafety/Index')->where('questAnalysisEnabled', false)
+            ->where('issues', null)->missing('batches'));
+        $batch = fake()->uuid();
+        $this->getJson(route('quest-audit-batches.progress', $batch))
+            ->assertConflict()->assertJsonPath('message', QuestAuditSettings::DISABLED_MESSAGE);
+        foreach ([route('quest-safety.scan'), route('quests.safety.scan', 1), route('quest-audit-batches.resume', $batch)] as $url) {
+            $this->post($url)->assertSessionHasErrors(['analysis' => QuestAuditSettings::DISABLED_MESSAGE]);
+        }
+        Queue::assertNothingPushed();
+        $this->assertDatabaseCount('quest_audit_batches', 0);
+
+        QuestAuditSettings::setEnabled(true);
+        $this->get(route('quest-safety.index'))->assertInertia(fn (Assert $page) => $page
+            ->where('questAnalysisEnabled', true)->has('issues.data', 1));
     }
 
     public function test_quest_badge_counts_open_issues_without_loading_report_payloads(): void

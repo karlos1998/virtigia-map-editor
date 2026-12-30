@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {onMounted,onBeforeUnmount,ref,watch} from 'vue';
-import {useForm} from '@inertiajs/vue3';
+import {router,useForm} from '@inertiajs/vue3';
 import {route} from 'ziggy-js';
 import type {QuestAuditBatch} from '@/Resources/QuestAuditBatch.resource';
 const props=defineProps<{batches:QuestAuditBatch[]}>();
@@ -9,6 +9,10 @@ const statuses:Record<string,string>={pending:'W kolejce',queued:'W kolejce',blo
 const active=(r:QuestAuditBatch)=>!['completed','ready','stale','cancelled'].includes(r.status);
 watch(()=>props.batches,value=>{runs.value=value;});
 let timer:ReturnType<typeof setInterval>|undefined;let request:AbortController|undefined;let busy=false;
+const stopPolling = () => {
+    if (timer) clearInterval(timer);
+    request?.abort();
+};
 const refresh=async()=>{
     if(busy||document.hidden)return;
     busy=true;request=new AbortController();
@@ -16,6 +20,11 @@ const refresh=async()=>{
         const updates=await Promise.all(runs.value.map(async run=>{
             if(!active(run))return run;
             const response=await fetch(route('quest-audit-batches.progress',{batch:run.id}),{headers:{Accept:'application/json'},signal:request!.signal});
+            if (response.status === 409 && !request?.signal.aborted) {
+                stopPolling();
+                router.reload({ only: ['questAnalysisEnabled'] });
+                return run;
+            }
             if(!response.ok)throw new Error('Nie udało się odświeżyć postępu. Poprzedni wynik pozostaje widoczny.');
             return await response.json() as QuestAuditBatch;
         }));
@@ -23,7 +32,8 @@ const refresh=async()=>{
     }catch(error){if(!request?.signal.aborted)pollingError.value=error instanceof Error?error.message:'Błąd odczytu postępu.';}
     finally{busy=false;}
 };
-onMounted(()=>{timer=setInterval(refresh,5000);});onBeforeUnmount(()=>{if(timer)clearInterval(timer);request?.abort();});
+onMounted(()=>{timer=setInterval(refresh,5000);});
+onBeforeUnmount(stopPolling);
 </script>
 <template>
     <section v-if="runs.length" class="flex flex-col gap-3" aria-label="Postęp audytów">

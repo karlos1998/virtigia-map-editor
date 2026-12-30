@@ -3,6 +3,7 @@
 use App\Http\Controllers\ActivityLogController;
 use App\Http\Controllers\Administration\AssetManagerController;
 use App\Http\Controllers\Administration\DatabaseDumpController;
+use App\Http\Controllers\Administration\QuestAnalysisController;
 use App\Http\Controllers\Administration\WorldTemplateController;
 use App\Http\Controllers\AiChangeSetController;
 use App\Http\Controllers\ApiTokenController;
@@ -32,6 +33,7 @@ use App\Http\Controllers\RewardCalendarController;
 use App\Http\Controllers\SeasonalEventController;
 use App\Http\Controllers\ShopController;
 use App\Http\Controllers\SpecialAttackController;
+use App\Http\Middleware\EnsureQuestAnalysisEnabled;
 use App\Http\Middleware\HasRole;
 use App\Http\Middleware\RemoveWorldTemplateNameFromRouteParameters;
 use App\Http\Middleware\SetDynamicModelConnection;
@@ -82,17 +84,19 @@ Route::middleware(['auth'])->group(function () {
                     Route::get('/dashboard', DashboardController::class)->name('dashboard');
                     Route::post('dialog-integrity/refresh', [\App\Http\Controllers\DialogIntegrityController::class, 'refresh'])->name('dialog-integrity.refresh');
                     Route::get('quest-safety', [\App\Http\Controllers\QuestSafetyController::class, 'index'])->name('quest-safety.index');
-                    Route::get('quest-audit-batches/{batch}', [\App\Http\Controllers\QuestAuditBatchController::class, 'progress'])->whereUuid('batch')->name('quest-audit-batches.progress');
-                    Route::post('quest-audit-batches/{batch}/resume', [\App\Http\Controllers\QuestAuditBatchController::class, 'resume'])->whereUuid('batch')->name('quest-audit-batches.resume');
-                    Route::post('quest-safety/issues/{issue}/repair', [\App\Http\Controllers\QuestRepairPlanController::class, 'store'])->whereNumber('issue')->name('quest-repairs.store');
-                    Route::get('quest-repairs/{plan}', [\App\Http\Controllers\QuestRepairPlanController::class, 'show'])->whereNumber('plan')->name('quest-repairs.show');
-                    Route::post('quest-repairs/{plan}/simulate', [\App\Http\Controllers\QuestRepairPlanController::class, 'simulate'])->whereNumber('plan')->name('quest-repairs.simulate');
-                    Route::post('quest-repairs/{plan}/approve', [\App\Http\Controllers\QuestRepairPlanController::class, 'approve'])->whereNumber('plan')->name('quest-repairs.approve');
-                    Route::post('quest-repairs/{plan}/apply', [\App\Http\Controllers\QuestRepairPlanController::class, 'apply'])->whereNumber('plan')->name('quest-repairs.apply');
-                    Route::post('quest-repairs/{plan}/revoke', [\App\Http\Controllers\QuestRepairPlanController::class, 'revoke'])->whereNumber('plan')->name('quest-repairs.revoke');
-                    Route::post('quest-safety/scan', [\App\Http\Controllers\QuestSafetyController::class, 'scan'])->name('quest-safety.scan');
-                    Route::patch('quest-safety/issues/{issue}', [\App\Http\Controllers\QuestSafetyController::class, 'update'])->whereNumber('issue')->name('quest-safety.issues.update');
-                    Route::post('quests/{quest}/safety', [\App\Http\Controllers\QuestSafetyController::class, 'quest'])->name('quests.safety.scan');
+                    Route::middleware(EnsureQuestAnalysisEnabled::class)->group(function () {
+                        Route::get('quest-audit-batches/{batch}', [\App\Http\Controllers\QuestAuditBatchController::class, 'progress'])->whereUuid('batch')->name('quest-audit-batches.progress');
+                        Route::post('quest-audit-batches/{batch}/resume', [\App\Http\Controllers\QuestAuditBatchController::class, 'resume'])->whereUuid('batch')->name('quest-audit-batches.resume');
+                        Route::post('quest-safety/issues/{issue}/repair', [\App\Http\Controllers\QuestRepairPlanController::class, 'store'])->whereNumber('issue')->name('quest-repairs.store');
+                        Route::get('quest-repairs/{plan}', [\App\Http\Controllers\QuestRepairPlanController::class, 'show'])->whereNumber('plan')->name('quest-repairs.show');
+                        Route::post('quest-repairs/{plan}/simulate', [\App\Http\Controllers\QuestRepairPlanController::class, 'simulate'])->whereNumber('plan')->name('quest-repairs.simulate');
+                        Route::post('quest-repairs/{plan}/approve', [\App\Http\Controllers\QuestRepairPlanController::class, 'approve'])->whereNumber('plan')->name('quest-repairs.approve');
+                        Route::post('quest-repairs/{plan}/apply', [\App\Http\Controllers\QuestRepairPlanController::class, 'apply'])->whereNumber('plan')->name('quest-repairs.apply');
+                        Route::post('quest-repairs/{plan}/revoke', [\App\Http\Controllers\QuestRepairPlanController::class, 'revoke'])->whereNumber('plan')->name('quest-repairs.revoke');
+                        Route::post('quest-safety/scan', [\App\Http\Controllers\QuestSafetyController::class, 'scan'])->name('quest-safety.scan');
+                        Route::patch('quest-safety/issues/{issue}', [\App\Http\Controllers\QuestSafetyController::class, 'update'])->whereNumber('issue')->name('quest-safety.issues.update');
+                        Route::post('quests/{quest}/safety', [\App\Http\Controllers\QuestSafetyController::class, 'quest'])->name('quests.safety.scan');
+                    });
                     Route::post('dialogs/{dialog}/integrity', [\App\Http\Controllers\DialogIntegrityController::class, 'dialog'])->name('dialogs.integrity.refresh');
                     Route::get('ai-change-sets', [AiChangeSetController::class, 'index'])->name('ai-change-sets.index');
                     Route::get('ai-change-sets/{aiChangeSet}', [AiChangeSetController::class, 'show'])->name('ai-change-sets.show');
@@ -396,6 +400,8 @@ Route::middleware(['auth'])->group(function () {
             ->name('administration.')
             ->middleware(HasRole::class.':administrator')
             ->group(function () {
+                Route::get('quest-analysis', [QuestAnalysisController::class, 'index'])->name('quest-analysis.index');
+                Route::patch('quest-analysis', [QuestAnalysisController::class, 'update'])->name('quest-analysis.update');
                 Route::prefix('assets')->name('assets.')->group(function () {
                     Route::get('/', [AssetManagerController::class, 'index'])->name('index');
                     Route::get('listing', [AssetManagerController::class, 'listing'])->name('listing');

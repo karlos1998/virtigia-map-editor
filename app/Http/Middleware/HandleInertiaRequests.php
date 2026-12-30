@@ -5,10 +5,12 @@ namespace App\Http\Middleware;
 use App\Enums\EditorAppearance;
 use App\Facades\AssetUrl;
 use App\Jobs\RecordQueueHeartbeatJob;
+use App\Services\QuestSafety\QuestAuditSettings;
 use App\Services\WorldTemplateConnectionResolver;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Inertia\Inertia;
 use Inertia\Middleware;
 use Throwable;
 
@@ -52,7 +54,12 @@ class HandleInertiaRequests extends Middleware
      */
     public function share(Request $request): array
     {
-        return array_merge(parent::share($request), [
+        $shared = parent::share($request);
+        if ($request->routeIs('quests.index', 'quests.show', 'dialogs.index', 'dialogs.show', 'quest-safety.index')) {
+            $shared['questAnalysisEnabled'] = Inertia::always(fn (): bool => QuestAuditSettings::enabled());
+        }
+
+        return array_merge($shared, [
             'auth' => $request->user() ? [
                 'user' => [
                     ...$request->user()->only('id', 'name', 'email', 'src', 'forum_background_src'),

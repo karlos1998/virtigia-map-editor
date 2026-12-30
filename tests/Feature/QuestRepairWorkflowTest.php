@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Jobs\PlanQuestSafetyAudit;
+use App\Jobs\ProcessQuestAuditTask;
 use App\Jobs\SimulateQuestRepairPlan;
 use App\Models\AiChangeSet;
 use App\Models\QuestRepairPlan;
@@ -10,6 +11,8 @@ use App\Models\User;
 use App\Models\WorldTemplate;
 use App\Services\GridPathfinder;
 use App\Services\Mcp\AiChangeSetService;
+use App\Services\QuestSafety\AuditBatches;
+use App\Services\QuestSafety\QuestAuditSettings;
 use App\Services\QuestSafety\QuestSafetyAnalyzer;
 use App\Services\QuestSafety\QuestSafetyService;
 use App\Services\QuestSafety\RepairApplyGuard;
@@ -21,6 +24,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Inertia\Testing\AssertableInertia as Assert;
 use Mockery\MockInterface;
@@ -39,6 +43,7 @@ class QuestRepairWorkflowTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        Storage::fake('local');
         Queue::fake();
         WorldTemplate::query()->where('slug', 'retro')->update(['connection_name' => config('database.default')]);
         Schema::create('quests', fn (Blueprint $t) => [$t->id(), $t->string('name')]);
@@ -122,6 +127,42 @@ class QuestRepairWorkflowTest extends TestCase
         $this->assertDatabaseCount('quest_repair_plan_events', 4);
         app(RepairApplyGuard::class)->assertApplicable(AiChangeSet::query()->first(), DB::connection());
         $this->assertTrue(true);
+    }
+
+    public function test_disabled_analysis_rejects_simulation_before_changing_the_plan(): void
+    {
+        $plan = $this->plan();
+        QuestAuditSettings::setEnabled(false);
+
+        try {
+            app(RepairWorkflow::class)->requestSimulation($this->owner, $plan, $plan->revision, ['atomic-exchange']);
+            $this->fail('Requested a simulation while quest analysis was disabled.');
+        } catch (ValidationException $e) {
+            $this->assertNotEmpty($e->errors());
+        }
+
+        $this->assertDatabaseHas('quest_repair_plans', ['id' => $plan->id, 'status' => 'draft', 'revision' => $plan->revision, 'selected' => null]);
+        $this->assertDatabaseCount('quest_repair_plan_events', 1);
+        Queue::assertNotPushed(SimulateQuestRepairPlan::class);
+    }
+
+    public function test_already_queued_simulation_waits_for_analysis_to_be_reenabled(): void
+    {
+        $workflow = app(RepairWorkflow::class);
+        $plan = $this->plan();
+        $plan = $workflow->requestSimulation($this->owner, $plan, $plan->revision, ['atomic-exchange']);
+        QuestAuditSettings::setEnabled(false);
+
+        Queue::pushed(SimulateQuestRepairPlan::class)->sole()->handle($workflow);
+        Queue::assertNotPushed(ProcessQuestAuditTask::class);
+        $this->assertSame('testing', $plan->fresh()->status);
+        $this->assertDatabaseHas('quest_audit_batches', ['kind' => 'repair', 'status' => 'pending']);
+
+        QuestAuditSettings::setEnabled(true);
+        app(AuditBatches::class)->recover();
+        Queue::assertPushed(ProcessQuestAuditTask::class);
+        $this->drainRepair();
+        $this->assertSame('review', $plan->fresh()->status);
     }
 
     public function test_approval_is_rejected_before_simulation_and_old_jobs_cannot_replace_new_revisions(): void

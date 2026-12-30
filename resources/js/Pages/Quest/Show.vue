@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import AppLayout from "@/layout/AppLayout.vue";
 import DialogIntegrityPanel from '@/Components/DialogIntegrityPanel.vue';
+import QuestAnalysisDisabledNotice from '@/Components/QuestAnalysisDisabledNotice.vue';
 import QuestSafetyPanel from '@/Components/QuestSafetyPanel.vue';
 import type { QuestSafety, QuestSafetyBadge } from '@/Resources/QuestSafety.resource';
 import type { DialogIntegrity } from '@/Resources/DialogIntegrity.resource';
@@ -19,6 +20,7 @@ import {
 const props = defineProps<{
     quest: QuestWithStepsResource;
     integrity: DialogIntegrity;
+    questAnalysisEnabled: boolean;
     safety?: QuestSafety;
     safetyBadge: QuestSafetyBadge;
     seasonalEvents: { id: number; name: string; is_currently_active: boolean }[];
@@ -27,11 +29,11 @@ const props = defineProps<{
 const activeTab = ref(new URLSearchParams(window.location.search).get('tab') === 'safety' ? 'safety' : 'details');
 const safetyLoading = ref(false);
 const integrityIssueCount = computed(() => props.integrity.reports.reduce((total, report) => total + report.issues.length, 0));
-const problemCount = computed(() => props.safetyBadge.open_issues + integrityIssueCount.value);
+const problemCount = computed(() => integrityIssueCount.value + (props.questAnalysisEnabled ? props.safetyBadge.open_issues : 0));
 
 /** The safety report is heavy, so it is fetched only once its tab is open (also after actions that reload the page). */
 const loadSafety = () => {
-    if (activeTab.value !== 'safety' || props.safety || safetyLoading.value) {
+    if (!props.questAnalysisEnabled || activeTab.value !== 'safety' || props.safety || safetyLoading.value) {
         return;
     }
     safetyLoading.value = true;
@@ -47,7 +49,7 @@ watch(activeTab, (tab) => {
     }
     window.history.replaceState(window.history.state, '', url);
 });
-watch([activeTab, () => props.safety], loadSafety, { immediate: true });
+watch([activeTab, () => props.questAnalysisEnabled, () => props.safety], loadSafety, { immediate: true });
 
 const seasonalEventsForm = useForm({
     seasonal_event_ids: props.quest.seasonal_events.map(event => event.id),
@@ -210,6 +212,7 @@ watch(questStepSortDirection, (sortDirection) => {
         <Tabs v-model:value="activeTab">
             <TabList><Tab value="details">Przebieg i edycja questa</Tab><Tab value="safety">
                 <span class="inline-flex items-center gap-2">Problemy z postępem
+                    <Tag v-if="!questAnalysisEnabled" severity="warn" value="Analiza wyłączona" />
                     <span v-if="problemCount > 0" class="inline-flex items-center gap-1 text-yellow-600 dark:text-yellow-400" :title="`Otwarte problemy: ${problemCount}`">
                         <i class="pi pi-exclamation-triangle" aria-hidden="true" /><span class="text-sm font-semibold">{{ problemCount }}</span>
                     </span>
@@ -573,7 +576,8 @@ watch(questStepSortDirection, (sortDirection) => {
 <!--        </div>-->
             </TabPanel><TabPanel value="safety">
                 <div class="card">
-                    <QuestSafetyPanel v-if="props.safety" :safety="props.safety" :quest-id="props.quest.id" />
+                    <QuestAnalysisDisabledNotice v-if="!questAnalysisEnabled" />
+                    <QuestSafetyPanel v-else-if="props.safety" :safety="props.safety" :quest-id="props.quest.id" />
                     <div v-else class="flex items-center gap-3 py-6" role="status"><ProgressSpinner style="width: 2rem; height: 2rem" strokeWidth="4" /><span>Wczytywanie analizy questa…</span></div>
                 </div>
                 <div class="card"><DialogIntegrityPanel :integrity="props.integrity" /></div>

@@ -2,14 +2,19 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\ProcessQuestAuditTask;
+use App\Models\User;
 use App\Models\WorldTemplate;
 use App\Services\QuestSafety\AuditBatches;
+use App\Services\QuestSafety\QuestAuditSettings;
 use App\Services\QuestSafety\WorldLoader;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
+use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
 class QuestAuditBatchesTest extends TestCase
@@ -19,6 +24,7 @@ class QuestAuditBatchesTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        Storage::fake('local');
         Queue::fake();
         config(['quest_safety.snapshot_page_rows.default' => 2, 'quest_safety.slice_states' => 2, 'quest_audit.job_budget_seconds' => 0]);
         WorldTemplate::query()->where('slug', 'retro')->update(['connection_name' => config('database.default')]);
@@ -314,6 +320,7 @@ class QuestAuditBatchesTest extends TestCase
 
     public function test_raw_sql_edit_invalidates_a_partially_captured_snapshot_and_a_new_run_can_recover(): void
     {
+        config(['quest_audit.max_in_flight' => count(WorldLoader::TABLES)]);
         $service = app(AuditBatches::class);
         $run = $service->startAudit('retro', null, true);
         $prepare = DB::table('quest_audit_tasks')->where('task_key', 'prepare')->first();
@@ -335,6 +342,7 @@ class QuestAuditBatchesTest extends TestCase
 
     public function test_expired_worker_and_lost_dispatch_resume_without_repeating_committed_pages_or_accepting_old_tokens(): void
     {
+        config(['quest_audit.max_in_flight' => count(WorldLoader::TABLES)]);
         $service = app(AuditBatches::class);
         $run = $service->startAudit('retro', null, true);
         $prepare = DB::table('quest_audit_tasks')->where('task_key', 'prepare')->first();
@@ -368,6 +376,54 @@ class QuestAuditBatchesTest extends TestCase
         $service->startAudit('retro', null, true);
         $this->drain();
         $this->assertNotSame($before, DB::table('quest_safety_state')->value('source_hash'));
+    }
+
+    public function test_quest_and_dialog_lists_receive_the_switch_even_on_partial_table_reloads(): void
+    {
+        $this->withoutVite();
+        $this->actingAs(User::factory()->create(['roles' => ['game_master']]))->withSession(['world' => 'retro']);
+        foreach (['quests' => 'Quest/Index', 'dialogs' => 'Dialog/Index'] as $table => $component) {
+            QuestAuditSettings::setEnabled(true);
+            $this->get(route($table.'.index'))->assertInertia(fn (Assert $page) => $page
+                ->component($component)->where('questAnalysisEnabled', true));
+
+            QuestAuditSettings::setEnabled(false);
+            $this->get(route($table.'.index'), [
+                'X-Inertia-Partial-Component' => $component, 'X-Inertia-Partial-Data' => $table,
+            ])->assertInertia(fn (Assert $page) => $page
+                ->component($component)->where('questAnalysisEnabled', false)->missing('safetySummary'));
+        }
+    }
+
+    public function test_disabling_analysis_pauses_queued_work_until_recovery_with_a_new_token(): void
+    {
+        $service = app(AuditBatches::class);
+        $run = $service->startAudit('retro', null, true);
+        $job = Queue::pushed(ProcessQuestAuditTask::class)->sole();
+        QuestAuditSettings::setEnabled(false);
+
+        $service->process($job->taskId, fake()->uuid());
+        $this->assertDatabaseHas('quest_audit_tasks', ['id' => $job->taskId, 'status' => 'queued', 'token' => $job->token]);
+        $job->handle($service);
+        $this->assertDatabaseHas('quest_audit_tasks', ['id' => $job->taskId, 'status' => 'pending', 'token' => null, 'attempts' => 0]);
+
+        DB::enableQueryLog();
+        $service->recover();
+        $service->dispatch();
+        $service->resume($run->id, true);
+        $service->advance($run->id);
+        DB::disableQueryLog();
+        $this->assertSame([], DB::getQueryLog());
+        Queue::assertPushed(ProcessQuestAuditTask::class, 1);
+        $this->assertDatabaseCount('quest_audit_batches', 1);
+        $this->assertDatabaseCount('quest_safety_reports', 0);
+
+        QuestAuditSettings::setEnabled(true);
+        $service->recover();
+        Queue::assertPushed(ProcessQuestAuditTask::class, fn (ProcessQuestAuditTask $next): bool => $next->taskId === $job->taskId && $next->token !== $job->token);
+        $this->drain();
+        $this->assertSame('completed', $service->progress($run->id)['status']);
+        $this->assertDatabaseCount('quest_safety_reports', 1);
     }
 
     public function test_failed_work_can_be_retried_manually_and_worker_timeout_is_below_lease_and_redis_retry(): void

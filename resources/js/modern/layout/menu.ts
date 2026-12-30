@@ -68,6 +68,7 @@ export const administrationGroup: MenuGroup = {
     entries: [
         { label: 'Grafiki i pliki S3', route: 'administration.assets.index' },
         { label: 'Dump bazy danych', route: 'administration.database-dumps.index' },
+        { label: 'Analiza questów', route: 'administration.quest-analysis.index' },
         { label: 'Szablony światów', route: 'administration.world-templates.index' },
     ],
 };

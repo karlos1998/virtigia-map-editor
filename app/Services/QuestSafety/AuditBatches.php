@@ -51,7 +51,8 @@ class AuditBatches
     {
         // Memory is part of the budget: checkpointing early is cheap, a fatal out-of-memory error loses the whole job.
         return microtime(true) - $this->jobStartedAt < (float) config('quest_audit.job_budget_seconds', 20)
-            && memory_get_usage(true) < (int) config('quest_audit.job_memory_bytes', 268435456);
+            && memory_get_usage(true) < (int) config('quest_audit.job_memory_bytes', 268435456)
+            && QuestAuditSettings::enabled();
     }
 
     public function connection(string $world): Connection
@@ -111,6 +112,10 @@ class AuditBatches
 
     public function dispatch(?string $run = null): void
     {
+        if (! QuestAuditSettings::enabled()) {
+            return;
+        }
+
         // A bounded dispatcher is also an outbox recovery path if the worker dies after SQL commit.
         // Only a small window is queued at once: a long Redis backlog outlives the requeue timeout in recover() and
         // turns into duplicate deliveries. A failed batch waits for a manual resume instead of burning workers.
@@ -132,6 +137,13 @@ class AuditBatches
 
     public function process(int $id, string $token): void
     {
+        if (! QuestAuditSettings::enabled()) {
+            QuestAuditTask::query()->whereKey($id)->where('status', TaskStatus::QUEUED)->where('token', $token)
+                ->update(['status' => TaskStatus::PENDING, 'token' => null]);
+
+            return;
+        }
+
         $this->jobStartedAt = microtime(true);
         $task = DB::transaction(function () use ($id, $token): ?QuestAuditTask {
             $batchId = QuestAuditTask::query()->whereKey($id)->value('batch_id');
@@ -547,6 +559,10 @@ class AuditBatches
 
     public function advance(string $id): void
     {
+        if (! QuestAuditSettings::enabled()) {
+            return;
+        }
+
         $run = QuestAuditBatch::query()->find($id);
         if ($run === null || $run->isTerminal()) {
             return;
@@ -659,6 +675,10 @@ class AuditBatches
 
     public function resume(string $id, bool $manual = false): void
     {
+        if (! QuestAuditSettings::enabled()) {
+            return;
+        }
+
         $run = QuestAuditBatch::query()->findOrFail($id);
         if ($run->isTerminal()) {
             return;
@@ -673,6 +693,10 @@ class AuditBatches
 
     public function recover(): void
     {
+        if (! QuestAuditSettings::enabled()) {
+            return;
+        }
+
         foreach (QuestAuditTask::query()->where('status', TaskStatus::RUNNING)->where('lease_until', '<', now())->limit(100)->get() as $task) {
             try {
                 $this->fail($task->id, $task->token, 'Przerwano workera; wznowiono od ostatniego checkpointu.');

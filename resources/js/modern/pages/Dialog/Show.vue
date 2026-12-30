@@ -5,6 +5,7 @@ import { route } from 'ziggy-js';
 import { useConfirm } from 'primevue/useconfirm';
 import AppLayout from '@/layout/AppLayout.vue';
 import DialogIntegrityPanel from '@/Components/DialogIntegrityPanel.vue';
+import QuestAnalysisDisabledNotice from '@/Components/QuestAnalysisDisabledNotice.vue';
 import QuestSafetyPanel from '@/Components/QuestSafetyPanel.vue';
 import EditDialogNameDialog from '@/Pages/Dialog/Modals/EditDialogNameDialog.vue';
 import DialogActivityLogsTable from '@/Pages/Dialog/Partials/DialogActivityLogsTable.vue';
@@ -30,6 +31,7 @@ import { createDialogEditor, dialogEditorKey } from '@/modern/dialog/useDialogEd
 const props = defineProps<{
     dialog: DialogResource;
     integrity: DialogIntegrity;
+    questAnalysisEnabled: boolean;
     safety: QuestSafety;
     nodes: DialogNode[];
     npcs: NpcWithLocationsResource[];
@@ -191,8 +193,9 @@ onBeforeUnmount(() => {
                         </section>
                     </div>
                     <template v-else-if="view === 'quests'">
+                        <QuestAnalysisDisabledNotice v-if="!questAnalysisEnabled" class="mb-6" />
                         <DialogQuestAvailabilityPanel :availability="questAvailability" :rules="availableRules" :profession-labels="professionLabels" />
-                        <div class="mt-6"><QuestSafetyPanel :safety="safety" :dialog-id="dialog.id" @focus-node="focusNode" /></div>
+                        <div v-if="questAnalysisEnabled" class="mt-6"><QuestSafetyPanel :safety="safety" :dialog-id="dialog.id" @focus-node="focusNode" /></div>
                         <div class="mt-6"><DialogIntegrityPanel :integrity="integrity" :dialog-id="dialog.id" @focus-node="focusNode" /></div>
                     </template>
                     <DialogActivityLogsTable v-else-if="view === 'history'" :logs="logs" />

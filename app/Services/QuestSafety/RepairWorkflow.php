@@ -80,6 +80,10 @@ class RepairWorkflow
     public function requestSimulation(User $user, QuestRepairPlan $plan, int $revision, array $selected): QuestRepairPlan
     {
         $this->authorize($user, $plan);
+        if (! QuestAuditSettings::enabled()) {
+            $this->fail(QuestAuditSettings::DISABLED_MESSAGE);
+        }
+
         $this->planner->select($plan->groups, $selected);
         $updated = DB::transaction(function () use ($plan, $revision, $selected, $user): QuestRepairPlan {
             $locked = QuestRepairPlan::query()->lockForUpdate()->findOrFail($plan->id);

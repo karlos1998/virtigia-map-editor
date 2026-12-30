@@ -8,6 +8,7 @@ use App\Jobs\PlanQuestSafetyAudit;
 use App\Models\Quest;
 use App\Models\QuestSafety\QuestSafetyIssue;
 use App\Models\QuestSafety\QuestSafetyState;
+use App\Services\QuestSafety\QuestAuditSettings;
 use App\Services\QuestSafety\QuestSafetyService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -18,8 +19,8 @@ class QuestSafetyController extends Controller
 {
     public function index(QuestSafetyIssueRequest $request, QuestSafetyService $service): Response
     {
-        $connection = $service->connection($this->world($request));
-        if (! $service->available($connection)) {
+        $connection = QuestAuditSettings::enabled() ? $service->connection($this->world($request)) : null;
+        if ($connection === null || ! $service->available($connection)) {
             return Inertia::render('QuestSafety/Index', ['available' => false, 'issues' => null, 'filters' => $request->validated(), 'codes' => [], 'state' => null]);
         }
         $filters = $request->validated();
