@@ -1,15 +1,14 @@
 <script setup>
 import AppSidebar from '@/layout/AppSidebar.vue';
 import { useLayout } from '@/layout/composables/layout';
-import { usePage, router } from '@inertiajs/vue3';
+import { Link, router, usePage } from '@inertiajs/vue3';
 import { computed, ref, onMounted, onUnmounted, watch } from 'vue';
-import { Link } from '@inertiajs/vue3';
 import {route} from "ziggy-js";
 import AppLogo from '@/Components/AppLogo.vue';
 import UserAvatar from "@/layout/UserAvatar.vue";
 import axios from 'axios';
 
-const { isHorizontal, onMenuToggle, showConfigSidebar, showSidebar } = useLayout();
+const { onMenuToggle } = useLayout();
 
 const page = usePage();
 const user = computed(() => page.props.auth.user);
@@ -131,10 +130,26 @@ const clearSearch = () => {
     activeMapPreview.value = null;
 };
 
-// Close search results when clicking outside
 const searchContainer = ref(null);
+const accountContainer = ref(null);
+const accountButton = ref(null);
+const accountOpen = ref(false);
+let stopNavigation;
+
+const dismissAccount = () => {
+    accountOpen.value = false;
+    accountButton.value?.focus();
+};
+
+const closeAccountOutside = (event) => {
+    if (accountOpen.value && !accountContainer.value?.contains(event.target)) {
+        accountOpen.value = false;
+    }
+};
 
 const handleClickOutside = (event) => {
+    closeAccountOutside(event);
+
     if (searchContainer.value && !searchContainer.value.contains(event.target)) {
         closeSearchResults();
     }
@@ -142,10 +157,16 @@ const handleClickOutside = (event) => {
 
 onMounted(() => {
     document.addEventListener('click', handleClickOutside);
+    document.addEventListener('focusin', closeAccountOutside);
+    stopNavigation = router.on('navigate', () => {
+        accountOpen.value = false;
+    });
 });
 
 onUnmounted(() => {
     document.removeEventListener('click', handleClickOutside);
+    document.removeEventListener('focusin', closeAccountOutside);
+    stopNavigation?.();
 });
 </script>
 
@@ -353,7 +374,7 @@ onUnmounted(() => {
 
                 <li class="mr-2">
                     <div class="flex items-center">
-                        <span class="mr-2 text-sm text-muted-color">World:</span>
+                        <span class="mr-2 hidden text-sm text-muted-color xl:inline">World:</span>
                         <Dropdown
                             v-model="selectedWorld"
                             :options="worldOptions"
@@ -366,54 +387,44 @@ onUnmounted(() => {
                     </div>
                 </li>
 
-                <li class="topbar-item">
-                    <a v-styleclass="{ selector: '@next', enterFromClass: '!hidden', enterActiveClass: 'animate-scalein', leaveToClass: '!hidden', leaveActiveClass: 'animate-fadeout', hideOnOutsideClick: 'true' }" class="cursor-pointer flex items-center">
-                        <UserAvatar />
-                        <span class="ml-2 font-medium hidden md:inline">{{ user.name }}</span>
-                        <i class="pi pi-chevron-down ml-2 text-xs"></i>
-                    </a>
-                    <ul class="!hidden topbar-menu active-topbar-menu !p-3 w-60 z-50 rounded-lg shadow-lg bg-[var(--surface-overlay)] border border-surface">
-                        <li role="menuitem" class="!m-0 !mb-2 p-2 hover:bg-emphasis rounded-lg transition-colors duration-200">
-                            <Link
-                                :href="route('profile')"
-                                class="flex items-center text-color"
-                            >
-                                <i class="pi pi-fw pi-user mr-2 text-primary-500"></i>
-                                <span>Profil</span>
-                            </Link>
-                        </li>
-                        <li role="menuitem" class="!m-0 !mb-2 p-2 hover:bg-emphasis rounded-lg transition-colors duration-200">
-                            <Link
-                                :href="route('api-tokens.index')"
-                                class="flex items-center text-color"
-                            >
-                                <i class="pi pi-fw pi-key mr-2 text-primary-500"></i>
-                                <span>Tokeny API</span>
-                            </Link>
-                        </li>
-                        <li role="menuitem" class="!m-0 !mb-2 p-2 hover:bg-emphasis rounded-lg transition-colors duration-200">
-                            <a href="/api/docs" class="flex items-center text-color">
-                                <i class="pi pi-fw pi-book mr-2 text-primary-500"></i>
-                                <span>Swagger API</span>
-                            </a>
-                        </li>
-                        <li role="menuitem" class="!m-0 !mb-2 p-2 hover:bg-emphasis rounded-lg transition-colors duration-200">
-                            <a href="#" class="flex items-center text-color">
-                                <i class="pi pi-fw pi-cog mr-2 text-primary-500"></i>
-                                <span>Ustawienia</span>
-                            </a>
-                        </li>
-                        <li role="menuitem" class="!m-0 p-2 hover:bg-emphasis rounded-lg transition-colors duration-200">
-                            <Link
-                                :href="route('logout')"
-                                method="post"
-                                class="flex items-center text-color"
-                            >
-                                <i class="pi pi-fw pi-sign-out mr-2 text-primary-500"></i>
-                                <span>Wyloguj się</span>
-                            </Link>
-                        </li>
-                    </ul>
+                <li ref="accountContainer" class="topbar-item" @keydown.esc="dismissAccount">
+                    <button
+                        ref="accountButton"
+                        type="button"
+                        class="flex min-h-11 items-center gap-2 rounded-lg"
+                        :aria-label="`Menu konta ${user.name}`"
+                        aria-controls="classic-account-menu"
+                        :aria-expanded="accountOpen"
+                        @click="accountOpen = !accountOpen"
+                    >
+                        <UserAvatar v-if="user.src" />
+                        <i v-else class="pi pi-user text-xl" aria-hidden="true"></i>
+                        <span class="hidden max-w-48 truncate font-medium xl:inline">{{ user.name }}</span>
+                        <i class="pi pi-chevron-down text-xs" aria-hidden="true"></i>
+                    </button>
+                    <nav
+                        v-show="accountOpen"
+                        id="classic-account-menu"
+                        aria-label="Konto"
+                        class="account-menu absolute right-0 top-full z-50 grid gap-1 overflow-y-auto rounded-lg border border-surface p-2"
+                    >
+                        <Link :href="route('profile')">
+                            <i class="pi pi-fw pi-user text-primary-500" aria-hidden="true"></i>
+                            Profil i wygląd edytora
+                        </Link>
+                        <Link :href="route('api-tokens.index')">
+                            <i class="pi pi-fw pi-key text-primary-500" aria-hidden="true"></i>
+                            Tokeny API
+                        </Link>
+                        <a href="/api/docs">
+                            <i class="pi pi-fw pi-book text-primary-500" aria-hidden="true"></i>
+                            Swagger API
+                        </a>
+                        <Link :href="route('logout')" method="post" as="button">
+                            <i class="pi pi-fw pi-sign-out text-primary-500" aria-hidden="true"></i>
+                            Wyloguj się
+                        </Link>
+                    </nav>
                 </li>
 
             </ul>

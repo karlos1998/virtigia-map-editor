@@ -5,6 +5,8 @@ import Aura from '@primevue/themes/aura';
 import Lara from '@primevue/themes/lara';
 import { ref, onMounted, onBeforeMount, watch, computed } from 'vue';
 import { useLayoutStore, layoutLoaded } from '@/stores/layout.store.js';
+import { Link } from '@inertiajs/vue3';
+import { route } from 'ziggy-js';
 
 defineProps({
     simple: {
@@ -499,7 +501,7 @@ if(!layoutLoaded.value) {
 </script>
 
 <template>
-    <button v-if="showButton" class="layout-config-button config-link" type="button" @click="layout.onConfigSidebarToggle">
+    <button v-if="showButton" class="layout-config-button config-link" type="button" aria-label="Ustawienia" @click="layout.onConfigSidebarToggle">
         <i class="pi pi-cog"></i>
     </button>
 
@@ -513,6 +515,16 @@ if(!layoutLoaded.value) {
         }"
     >
         <div class="flex flex-col gap-4">
+            <Link
+                v-if="!simple"
+                :href="route('profile')"
+                class="flex items-center gap-2 rounded-md border border-surface p-3 font-medium text-color hover:bg-emphasis"
+                @click="layout.layoutState.configSidebarVisible = false"
+            >
+                <i class="pi pi-user text-primary-500" aria-hidden="true"></i>
+                Profil i wygląd edytora
+            </Link>
+
             <div>
                 <span class="text-lg text-muted-color font-semibold">Primary</span>
                 <div class="pt-2 flex gap-2 flex-wrap">

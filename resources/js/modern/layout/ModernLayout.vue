@@ -4,7 +4,7 @@ import { usePage } from '@inertiajs/vue3';
 import DynamicDialog from 'primevue/dynamicdialog';
 import { RockTip } from 'virtigia-tips';
 import AppBreadcrumb from '@/layout/AppBreadcrumb.vue';
-import ModernTopbar from './ModernTopbar.vue';
+import ModernSidebar from './ModernSidebar.vue';
 
 defineProps<{ focus?: boolean }>();
 
@@ -33,7 +33,7 @@ const queueWarning = computed<string | null>(() => {
 
 <template>
     <div class="mx-app" :class="{ 'mx-focus': focus }">
-        <ModernTopbar />
+        <ModernSidebar :focus="focus" />
         <RockTip />
         <main v-if="focus" class="mx-workspace"><slot /></main>
         <main v-else class="mx-page">

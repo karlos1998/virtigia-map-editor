@@ -57,43 +57,24 @@
             margin-left: 1.5rem;
 
             &.topbar-item {
-                margin-left: 1.5rem;
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
                 position: relative;
 
-                img {
-                    width: 2rem;
-                    height: 2rem;
+                :focus-visible {
+                    outline: 2px solid var(--primary-color);
+                    outline-offset: 2px;
                 }
 
-                button {
-                    border-radius: 50%;
-                    width: 2rem;
-                    height: 2rem;
-                    transition: box-shadow var(--layout-section-transition-duration);
-
-                    &:focus {
-                        box-shadow: var(--focus-ring-shadow);
-                    }
-                }
-
-                ul {
-                    position: absolute;
-                    bottom: -9.4rem;
-                    right: 0;
-                    display: none;
-                    color: var(--topbar-item-text-color);
+                .account-menu {
+                    width: min(18rem, 100vw - 2rem);
+                    max-height: calc(100dvh - 5rem);
                     background-color: var(--topbar-popup-item-bg-color);
                     box-shadow: var(--topbar-popup-item-shadow);
 
-                    &.active-topbar-menu {
-                        display: block;
-                    }
-
-                    a {
-                        color: var(--topbar-item-text-color);
+                    a, button {
+                        @apply flex min-h-11 items-center gap-2 rounded-md px-3 text-left text-color hover:bg-emphasis;
                     }
                 }
             }
@@ -130,6 +111,26 @@
                     background-color: var(--topbar-input-bg-color);
                 }
             }
+        }
+    }
+}
+
+@media screen and (max-width: 1199px) {
+    .layout-topbar .topbar-menu {
+        gap: 0.5rem;
+
+        > li {
+            margin-left: 0;
+        }
+    }
+}
+
+@media screen and (max-width: 767px) {
+    .layout-container .layout-topbar .topbar-start {
+        padding: 0;
+
+        .topbar-menubutton {
+            margin-right: 0;
         }
     }
 }

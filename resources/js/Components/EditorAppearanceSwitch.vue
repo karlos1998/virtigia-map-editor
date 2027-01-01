@@ -9,8 +9,8 @@ const page = usePage<{ auth: { appearance: Appearance } }>();
 const current = computed(() => page.props.auth.appearance);
 const form = useForm<{ appearance: Appearance }>({ appearance: current.value });
 const options: { value: Appearance; label: string; description: string }[] = [
-    { value: 'classic', label: 'Classic', description: 'Dotychczasowy układ z menu bocznym i dotychczasowym edytorem dialogów.' },
-    { value: 'modern', label: 'Modern', description: 'Styl Margatron Modern z nowym edytorem dialogów i mapy.' },
+    { value: 'classic', label: 'Classic', description: 'Klasyczny wygląd i dotychczasowe edytory map i dialogów.' },
+    { value: 'modern', label: 'Modern', description: 'Ciemny motyw z nowymi edytorami map i dialogów.' },
 ];
 
 const choose = (appearance: Appearance): void => {

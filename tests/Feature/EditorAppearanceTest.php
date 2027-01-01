@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Enums\EditorAppearance;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Inertia\Testing\AssertableInertia;
 use Tests\TestCase;
 
 class EditorAppearanceTest extends TestCase
@@ -49,6 +50,24 @@ class EditorAppearanceTest extends TestCase
             ->assertRedirect(route('profile'));
 
         $this->get(route('profile'))->assertOk()->assertViewIs('modern');
+    }
+
+    public function test_inertia_reloads_the_profile_with_the_selected_editor_entry_point(): void
+    {
+        $this->actingAs(User::factory()->create());
+
+        foreach (['classic' => 'app', 'modern' => 'modern'] as $appearance => $view) {
+            $this->patch(route('profile.appearance.update'), ['appearance' => $appearance], ['X-Inertia' => 'true'])
+                ->assertConflict()
+                ->assertHeader('X-Inertia-Location', route('profile'));
+
+            $this->get(route('profile'))
+                ->assertOk()
+                ->assertViewIs($view)
+                ->assertInertia(fn (AssertableInertia $page): AssertableInertia => $page
+                    ->component('Profile')
+                    ->where('auth.appearance', $appearance));
+        }
     }
 
     public function test_switching_the_view_does_not_affect_other_accounts(): void
