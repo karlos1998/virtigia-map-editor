@@ -239,7 +239,7 @@ const clearAdvancedFilters = () => {
                     </template>
                 </Column>
 
-                <Column header="Action" style="width: 20%">
+                <Column header="Action" style="width: var(--mx-preview-width, 20%)">
                     <template #body="{data}">
                         <div style="white-space: nowrap">
                             <span class="p-buttonset">

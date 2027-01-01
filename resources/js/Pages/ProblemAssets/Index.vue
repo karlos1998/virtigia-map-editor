@@ -1,7 +1,7 @@
 <template>
     <AppLayout>
         <ConfirmDialog />
-        <section class="card mb-6" aria-labelledby="suspicious-stacks-title">
+        <section class="card mx-list-card mb-6" aria-labelledby="suspicious-stacks-title">
             <h2 id="suspicious-stacks-title" class="text-2xl font-bold mb-2">Podejrzanie drogie stosy – {{ world }}</h2>
             <p class="mb-4">Stosy co najmniej dwóch sztuk o wartości od {{ formatNumber(suspiciousStackThreshold) }} złota. Sugestia zakłada, że wpisana cena miała dotyczyć całego stosu.</p>
             <p v-if="!suspiciousStacks.data.length">Brak wyników na tej stronie.</p>
@@ -101,7 +101,7 @@
                 </div>
             </div>
         </div>
-        <div class="card">
+        <div class="card mx-list-card">
             <h1 class="text-3xl font-bold mb-6">Błędy assetów dla świata: <span>{{ world }}</span></h1>
             <div v-if="loading" class="text-gray-500">Ładowanie...</div>
             <div v-else>

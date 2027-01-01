@@ -1,0 +1,123 @@
+html.editor-modern .mx-page {
+    .mx-page-inner > .card:has(+ .card > .p-datatable) {
+        padding: 12px clamp(14px, 1.5vw, 24px);
+        margin-bottom: 12px;
+        > .flex { flex-wrap: wrap; }
+    }
+
+    :is(
+        .mx-list-card,
+        .mx-page-inner > .card:has(> .p-datatable),
+        .card:has(> [role='region'] > .p-datatable),
+        .p-card:has(> .p-card-body > .p-card-content > .p-datatable)
+    ) {
+        @include mx-paper-surface;
+        --mx-preview-width: 1%;
+        min-width: 0;
+        border: 1px solid #130e08;
+        border-radius: 6px;
+        &:not(.p-card) { padding: clamp(14px, 1.5vw, 24px); }
+
+        > :is(h1, h2, h3, h4), .p-card-title, > div > h2 { color: var(--mx-ink); }
+        > [role='region'] { margin-top: 12px; }
+        > .p-fieldset {
+            min-width: 0;
+            margin: 0 0 14px;
+            padding: 0;
+            border: 0;
+            border-top: 1px solid #6d532d80;
+            border-radius: 0;
+            background: transparent;
+            box-shadow: none;
+
+            .p-fieldset-legend {
+                background: linear-gradient(#604837, #402d21);
+                border: 1px solid #49301e;
+                border-radius: 4px;
+                color: var(--mx-cream);
+                &:hover { background: #5e4330; }
+            }
+            .p-fieldset-toggle-button { padding: 8px 12px; }
+            .p-fieldset-toggle-icon { color: var(--mx-gold); }
+            .p-fieldset-content {
+                margin-top: 10px;
+                padding: 16px;
+                background: #2c2119;
+                border-radius: 5px;
+                color: var(--mx-cream);
+                color-scheme: dark;
+            }
+        }
+
+        .p-datatable {
+            border: 0;
+            box-shadow: none;
+            overflow: visible;
+        }
+        .p-datatable-header {
+            padding: 0 0 14px;
+            background: transparent;
+            color: var(--mx-ink);
+            border: 0;
+            &:empty { display: none; }
+            .flex { flex-wrap: wrap; }
+        }
+        > .flex, > nav, .p-datatable-header, .p-card-title {
+            h1 { color: var(--mx-ink); }
+            :is(h4, .font-extrabold) { color: var(--mx-ink); font-size: 1.25rem; font-weight: 700; }
+            :is(.text-primary, .text-primary-500, .text-surface-500, .p-inputicon) { color: #493219; }
+            :is(.p-button-text, .p-button-outlined) { color: #402d1b; border-color: #6d532d; }
+            .p-button:disabled { opacity: .7; }
+            form[role='search'] {
+                margin: 0;
+                width: min(26rem, 100%);
+                .p-inputtext { min-width: 0; flex: 1; }
+            }
+            .p-iconfield {
+                width: min(21rem, 100%);
+                .p-inputtext { width: 100%; }
+            }
+            :is(.p-inputtext, .p-select) {
+                background: #fff3d4c9;
+                color: var(--mx-ink);
+                border-color: #775732;
+                box-shadow: inset 0 2px 4px #42270326;
+                &::placeholder { color: #674e32; }
+            }
+            :is(.p-select-label, .p-select-dropdown) { color: var(--mx-ink); }
+            :focus-visible { outline-color: #402d1b; }
+        }
+        > :is(.text-surface-500, .text-surface-600, .text-gray-500) { color: #493219; }
+
+        .p-datatable-table-container, table:not(.p-datatable-table) {
+            border: 1px solid #140f0b;
+            border-radius: 5px;
+            background: #201b17;
+            color: var(--mx-cream);
+            color-scheme: dark;
+        }
+        .p-datatable:has(> .p-datatable-paginator-bottom) > .p-datatable-table-container { border-radius: 5px 5px 0 0; }
+        .p-datatable-paginator-bottom { border: 0; }
+        .p-paginator { background: #2b221b; border-radius: 0 0 5px 5px; }
+        > .overflow-x-auto > table { min-width: max(100%, 56rem); }
+        table { font-size: 1rem; }
+        :is(.p-datatable-thead, .p-datatable-tbody) > tr > :is(th, td) { padding-inline: .55rem; }
+        thead > tr > th {
+            background: linear-gradient(#4c392a, #3b2b20);
+            border-color: #735a3d;
+            color: var(--mx-cream);
+        }
+        tbody > tr {
+            background: #211d19;
+            color: #efe3cd;
+            > td { border-color: #42372c; }
+            &:nth-child(even) { background: #30271f; }
+            &:hover { background: #453526; }
+            &[data-p-selected='true'] {
+                background: #304526;
+                color: #fff5d8;
+                > td:first-child { box-shadow: inset 3px 0 #b8d985; }
+            }
+        }
+    }
+}

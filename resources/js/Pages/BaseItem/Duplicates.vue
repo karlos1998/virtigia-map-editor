@@ -124,7 +124,7 @@ const formatRefreshedAt = (value: string | null) => {
 
 <template>
     <AppLayout>
-        <div class="card">
+        <div class="card mx-list-card">
             <div class="mb-6 flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
                 <div class="flex flex-col gap-1">
                     <h1 class="m-0 text-3xl font-bold">Potencjalne duplikaty bazowych przedmiotów</h1>

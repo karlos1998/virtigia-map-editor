@@ -8,7 +8,7 @@ const props = defineProps<{ items: any }>();
 
 <template>
     <AppLayout>
-        <div>
+        <div class="mx-list-card">
             <h1 class="text-3xl font-bold mb-4">Przedmioty odnawialne na wszystkich mapach</h1>
             <AdvanceTable prop-name="items">
                 <AdvanceColumn field="id" header="ID"/>
