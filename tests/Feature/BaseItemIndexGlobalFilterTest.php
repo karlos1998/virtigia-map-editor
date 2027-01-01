@@ -2,11 +2,15 @@
 
 namespace Tests\Feature;
 
+use App\Models\BaseItem;
+use App\Models\BaseItemUsageView;
+use App\Models\DynamicModel;
 use App\Models\User;
+use App\Models\WorldTemplate;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
 class BaseItemIndexGlobalFilterTest extends TestCase
@@ -17,21 +21,15 @@ class BaseItemIndexGlobalFilterTest extends TestCase
     {
         parent::setUp();
 
-        config()->set('database.connections.retro', [
-            'driver' => 'sqlite',
-            'database' => database_path('testing-retro.sqlite'),
-            'prefix' => '',
-            'foreign_key_constraints' => true,
-        ]);
+        WorldTemplate::query()->where('slug', 'retro')->update(['connection_name' => config('database.default')]);
+        DynamicModel::setGlobalConnection(config('database.default'));
 
-        if (! file_exists(database_path('testing-retro.sqlite'))) {
-            touch(database_path('testing-retro.sqlite'));
-        }
+        Schema::create('shops', function (Blueprint $table): void {
+            $table->id();
+            $table->string('name');
+        });
 
-        Schema::connection('retro')->dropIfExists('base_item_usage_views');
-        Schema::connection('retro')->dropIfExists('base_items');
-
-        Schema::connection('retro')->create('base_items', function (Blueprint $table): void {
+        Schema::create('base_items', function (Blueprint $table): void {
             $table->id();
             $table->string('name');
             $table->string('src')->default('');
@@ -52,7 +50,7 @@ class BaseItemIndexGlobalFilterTest extends TestCase
             $table->timestamps();
         });
 
-        Schema::connection('retro')->create('base_item_usage_views', function (Blueprint $table): void {
+        Schema::create('base_item_usage_views', function (Blueprint $table): void {
             $table->unsignedBigInteger('base_item_id')->primary();
             $table->boolean('is_in_use')->default(false);
             $table->unsignedInteger('source_count')->default(0);
@@ -60,7 +58,7 @@ class BaseItemIndexGlobalFilterTest extends TestCase
             $table->timestamps();
         });
 
-        DB::connection('retro')->table('base_items')->insert([
+        BaseItem::query()->insert([
             'id' => 1,
             'name' => 'Test sword',
             'src' => 'items/test-sword.gif',
@@ -82,14 +80,18 @@ class BaseItemIndexGlobalFilterTest extends TestCase
             'updated_at' => now(),
         ]);
 
-        DB::connection('retro')->table('base_item_usage_views')->insert([
+        BaseItemUsageView::query()->create([
             'base_item_id' => 1,
             'is_in_use' => false,
             'source_count' => 0,
-            'sources' => json_encode([]),
-            'created_at' => now(),
-            'updated_at' => now(),
+            'sources' => [],
         ]);
+    }
+
+    protected function tearDown(): void
+    {
+        DynamicModel::clearGlobalConnection();
+        parent::tearDown();
     }
 
     public function test_it_returns_successfully_when_global_filter_is_used(): void
@@ -111,6 +113,10 @@ class BaseItemIndexGlobalFilterTest extends TestCase
             ]));
 
         $response->assertOk();
+        $response->assertInertia(fn (Assert $page): Assert => $page
+            ->component('BaseItem/Index')
+            ->where('items.data.0.name', 'Test sword')
+            ->has('selectedShopOptions', 0));
     }
 
     private function makeUser(): User
