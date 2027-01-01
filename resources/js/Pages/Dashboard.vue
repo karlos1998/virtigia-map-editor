@@ -634,7 +634,7 @@ const heatmapCellStyle = (cell: HeatmapCell) => {
                     </DataTable>
                 </section>
 
-                <section class="dashboard-panel span-6">
+                <section class="dashboard-panel mx-paper-panel span-6">
                     <div class="panel-header">
                         <div>
                             <h2>Questy</h2>
@@ -656,7 +656,7 @@ const heatmapCellStyle = (cell: HeatmapCell) => {
                     </div>
                 </section>
 
-                <section class="dashboard-panel span-6">
+                <section class="dashboard-panel mx-paper-panel span-6">
                     <div class="panel-header">
                         <div>
                             <h2>NPC</h2>

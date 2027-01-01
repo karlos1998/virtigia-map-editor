@@ -7,8 +7,8 @@ const number = (value: number) => new Intl.NumberFormat('pl-PL', { maximumFracti
 </script>
 
 <template>
-    <section class="card m-0 border-t-4 border-primary-500">
-        <div class="flex flex-wrap items-center justify-between gap-3">
+    <section class="mcp-summary mx-paper-panel card m-0 border-t-4 border-primary-500">
+        <div class="mcp-summary-header flex flex-wrap items-center justify-between gap-3">
             <div>
                 <h2 class="m-0 text-xl">Aktywność MCP</h2>
                 <p class="mt-1 text-sm text-surface-500 dark:text-surface-400">
@@ -17,11 +17,11 @@ const number = (value: number) => new Intl.NumberFormat('pl-PL', { maximumFracti
             </div>
             <Link
                 :href="route('mcp-analytics.index', { days: analytics.filters.days })"
-                class="text-primary-600 dark:text-primary-300 hover:underline"
+                class="mx-btn text-primary-600 dark:text-primary-300 hover:underline"
                 >Pełne statystyki →</Link
             >
         </div>
-        <div class="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
+        <div class="mcp-metrics grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
             <div>
                 <div class="text-sm text-surface-500 dark:text-surface-400">Wywołania narzędzi</div>
                 <strong class="text-3xl">{{ number(analytics.summary.calls) }}</strong>
@@ -32,7 +32,9 @@ const number = (value: number) => new Intl.NumberFormat('pl-PL', { maximumFracti
             <div>
                 <div class="text-sm text-surface-500 dark:text-surface-400">Aktywni gracze</div>
                 <strong class="text-3xl">{{ number(analytics.summary.users) }}</strong>
-                <div class="text-xs text-surface-500 dark:text-surface-400">{{ number(analytics.summary.errors) }} nieudanych wywołań</div>
+                <div class="text-xs text-surface-500 dark:text-surface-400" :class="{ 'mcp-errors': analytics.summary.errors > 0 }">
+                    {{ number(analytics.summary.errors) }} nieudanych wywołań
+                </div>
             </div>
             <div>
                 <div class="text-sm text-surface-500 dark:text-surface-400">Średni czas narzędzia</div>
